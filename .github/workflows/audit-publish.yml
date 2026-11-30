@@ -1,0 +1,90 @@
+# Audit Publishing - consolidates the audit events of every governance workflow run
+# into one integrity-verified report and publishes it as a long-retention artifact.
+#
+# Triggered after each governance workflow completes (success OR failure), so blocked
+# releases are audited exactly like approved ones.
+name: Audit Publish
+
+on:
+  workflow_run:
+    workflows:
+      - PR Validation
+      - Manifest Validation
+      - UAT Validation
+      - Release Validation
+      - Production Gate
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read            # download artifacts of the triggering run
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}   # trusted code only, never the PR head
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Download audit artifacts from triggering run
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          pattern: audit-*
+          path: collected/
+        continue-on-error: true
+
+      - name: Build consolidated audit report
+        id: report
+        env:
+          SOURCE_WORKFLOW: ${{ github.event.workflow_run.name }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          mkdir -p published collected
+          count="$(find collected -name '*.jsonl' | wc -l)"
+          if [ "$count" -eq 0 ]; then
+            # Partial execution: the source run produced no audit events at all.
+            echo "::error::No audit events from $SOURCE_WORKFLOW run $SOURCE_RUN_ID (conclusion: $SOURCE_CONCLUSION) - partial execution / audit failure"
+            python scripts/create_audit_report.py --append published/audit-gap.jsonl \
+              --action AUDIT_GAP --result FAILED \
+              --details "{\"source_workflow\": \"$SOURCE_WORKFLOW\", \"source_run_id\": \"$SOURCE_RUN_ID\", \"conclusion\": \"$SOURCE_CONCLUSION\", \"head_sha\": \"$SOURCE_SHA\"}"
+            python scripts/create_audit_report.py --input published --output "published/audit-report-$SOURCE_RUN_ID.json"
+            exit 1
+          fi
+          python scripts/create_audit_report.py --input collected \
+            --output "published/audit-report-$SOURCE_RUN_ID.json"
+          cp -r collected published/raw-events
+
+      - name: Publish audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-report-${{ github.event.workflow_run.id }}
+          path: published/
+          if-no-files-found: error
+          retention-days: 400
+
+      - name: Summary
+        if: always()
+        env:
+          SOURCE_WORKFLOW: ${{ github.event.workflow_run.name }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          {
+            echo "## Audit published"
+            echo "- source workflow: $SOURCE_WORKFLOW (run $SOURCE_RUN_ID, $SOURCE_CONCLUSION)"
+            echo "- artifact: audit-report-$SOURCE_RUN_ID (retention 400 days)"
+            echo "- forward to the long-term archive / SIEM per docs/operations-runbook.md (RB-08)"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# -----------------------------------------------------------------------------
+# Release governance pre-push hook (DEVELOPER CONVENIENCE ONLY)
+#
+# Blocks pushing a feature/* branch that contains a merge of `test` (or other
+# integration branches) and blocks direct pushes to main/stage/test.
+#
+# This hook is NOT a security control: it can be skipped with --no-verify,
+# deleted, or never installed. The authoritative controls are the GitHub
+# Actions workflows + branch protection. The hook simply gives earlier feedback.
+#
+# Install:  git config core.hooksPath hooks      (from the repository root)
+# -----------------------------------------------------------------------------
+set -u
+
+remote_name="${1:-origin}"
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+detector="$repo_root/scripts/detect_test_merge.py"
+integration_branches="${RELEASE_GOVERNANCE_INTEGRATION_BRANCHES:-test}"
+
+# Read the ref list git gives us once, so both code paths can use it.
+pushed_refs="$(cat)"
+[ -z "$pushed_refs" ] && exit 0
+
+# Refresh remote-tracking integration branches (read-only fetch; never fails the push)
+for b in $integration_branches; do
+  git fetch --quiet --no-tags "$remote_name" "+refs/heads/$b:refs/remotes/$remote_name/$b" 2>/dev/null || true
+done
+
+python_bin=""
+for candidate in python3 python py; do
+  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c "import yaml, jsonschema" >/dev/null 2>&1; then
+    python_bin="$candidate"; break
+  fi
+done
+
+if [ -n "$python_bin" ] && [ -f "$detector" ]; then
+  args=()
+  for b in $integration_branches; do args+=(--integration-branch "$b"); done
+  printf '%s\n' "$pushed_refs" | "$python_bin" "$detector" --repo "$repo_root" --hook pre-push "${args[@]}" "$remote_name"
+  exit $?
+fi
+
+# ---- Fallback: pure shell detection (no Python available) -------------------
+echo "[release-governance] Python detector unavailable - using shell fallback" >&2
+zero="0000000000000000000000000000000000000000"
+status=0
+pattern="^Merge (remote-tracking )?branch '(origin/)?($(echo "$integration_branches" | tr ' ' '|'))'"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_ref:-}" ] && continue
+  [ "$local_sha" = "$zero" ] && continue
+  branch="${remote_ref#refs/heads/}"
+  case "$branch" in
+    main|stage|test)
+      echo "[release-governance] BLOCKED: direct push to '$branch' - open a pull request." >&2
+      status=1; continue ;;
+    feature/*) ;;
+    *) continue ;;
+  esac
+  if [ "$remote_sha" = "$zero" ]; then range="$local_sha --not --remotes=$remote_name/main"; else range="$remote_sha..$local_sha"; fi
+  # shellcheck disable=SC2086
+  if git log --merges --format='%s' $range | grep -Eiq "$pattern"; then
+    echo "[release-governance] BLOCKED: '$branch' contains a merge of an integration branch ($integration_branches)." >&2
+    status=1
+  fi
+  for b in $integration_branches; do
+    tip="$(git rev-parse --verify --quiet "refs/remotes/$remote_name/$b" || true)"
+    [ -z "$tip" ] && continue
+    # shellcheck disable=SC2086
+    for m in $(git rev-list --merges $range); do
+      for p in $(git rev-list --parents -n 1 "$m" | cut -d' ' -f3-); do
+        if git rev-list --first-parent "$tip" | grep -q "^$p$"; then
+          echo "[release-governance] BLOCKED: merge $m brings in '$b' (parent $p)." >&2
+          status=1
+        fi
+      done
+    done
+  done
+done <<EOF
+$pushed_refs
+EOF
+
+if [ $status -ne 0 ]; then
+  cat >&2 <<'MSG'
+
+  Recovery (safe):
+    not yet pushed : git branch backup/<branch>-<date> && git reset --keep ORIG_HEAD
+    already pushed : rebuild from the last approved SHA (git switch -c <branch>-clean <sha>),
+                     cherry-pick your own commits, open a PR, request re-UAT.
+  Never use --force on shared branches. The CI release gate blocks this anyway.
+MSG
+fi
+exit $status

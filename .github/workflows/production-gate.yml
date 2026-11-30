@@ -1,0 +1,208 @@
+# Production Gate - the final, centralized control before Production.
+#
+# Blocks the release when ANY of these occur:
+#   * unknown feature / unattributed commit     * failed, missing, expired or revoked UAT
+#   * manifest or registry error / conflict     * rejected-feature or test-branch content
+#   * traceability failure                      * audit trail cannot be written (fail closed)
+#
+# pull_request -> main : gate + pre-deployment traceability (required status check)
+# push to main         : re-verify the merged commit, then deploy through the protected
+#                        "production" environment (required reviewers), then record the
+#                        deployment and final traceability.
+# Required status check on main: "Production Gate / gate"
+name: Production Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      production_ref:
+        description: "Commit to (re)deploy - must already be on main"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-gate
+  cancel-in-progress: false      # never cancel an in-flight production decision
+
+env:
+  AUDIT_DIR: audit/out
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read       # traceability: verify PRs that carried each approved commit
+    outputs:
+      production_ref: ${{ steps.refs.outputs.production_ref }}
+      release_id: ${{ steps.release.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Determine verification range
+        id: refs
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_SHA: ${{ github.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          INPUT_REF: ${{ inputs.production_ref }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request)
+              echo "production_ref=$PR_HEAD_SHA" >> "$GITHUB_OUTPUT"
+              echo "base_ref=$PR_BASE_SHA"       >> "$GITHUB_OUTPUT" ;;
+            push)
+              echo "production_ref=$PUSH_SHA"    >> "$GITHUB_OUTPUT"
+              echo "base_ref=$PUSH_BEFORE"       >> "$GITHUB_OUTPUT" ;;
+            workflow_dispatch)
+              sha="$(git rev-parse --verify "$INPUT_REF^{commit}")"
+              git merge-base --is-ancestor "$sha" origin/main || { echo "::error::$sha is not on main"; exit 1; }
+              echo "production_ref=$sha"          >> "$GITHUB_OUTPUT"
+              echo "base_ref=$(git rev-parse "$sha^1")" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Release id
+        id: release
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import yaml
+          print("release_id=" + yaml.safe_load(open("release-data/release-manifest.yaml"))["release_id"])
+          PY
+
+      - name: Block non-release sources
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          python scripts/detect_test_merge.py --check-branches --base-branch main --head-branch "$HEAD_BRANCH" \
+            --audit-file "$AUDIT_DIR/production-gate.jsonl" --audit-required
+
+      - name: Release validation (content, UAT, manifest integrity)
+        env:
+          PRODUCTION_REF: ${{ steps.refs.outputs.production_ref }}
+          BASE_REF: ${{ steps.refs.outputs.base_ref }}
+          EXPECTED_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          args=(--verify-git --repo . --base-ref "$BASE_REF" --release-ref "$PRODUCTION_REF")
+          [ -n "$EXPECTED_BRANCH" ] && args+=(--expected-release-branch "$EXPECTED_BRANCH")
+          python scripts/validate_release.py "${args[@]}" \
+            --audit-file "$AUDIT_DIR/production-gate.jsonl" --audit-required \
+            --output "$AUDIT_DIR/production-gate-validation.json"
+
+      - name: Traceability (pre-deployment)
+        env:
+          PRODUCTION_REF: ${{ steps.refs.outputs.production_ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/build_traceability.py --repo . --production-ref "$PRODUCTION_REF" \
+            --pre-deployment \
+            --audit-file "$AUDIT_DIR/production-gate.jsonl" --audit-required \
+            --output "$AUDIT_DIR/traceability-pre-deployment.json"
+
+      - name: Record gate decision
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          RELEASE_ID: ${{ steps.release.outputs.release_id }}
+          PRODUCTION_REF: ${{ steps.refs.outputs.production_ref }}
+        run: |
+          result=BLOCKED; [ "$JOB_STATUS" = "success" ] && result=APPROVED
+          python scripts/create_audit_report.py --append "$AUDIT_DIR/production-gate-decision.jsonl" \
+            --action PRODUCTION_GATE --result "$result" --release-id "$RELEASE_ID" \
+            --details "{\"production_ref\": \"$PRODUCTION_REF\", \"job_status\": \"$JOB_STATUS\"}"
+          python scripts/create_audit_report.py --input "$AUDIT_DIR" --release-id "$RELEASE_ID" \
+            --output "$AUDIT_DIR/production-gate-audit-report.json" --require-events
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit-production-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: audit/out/
+          if-no-files-found: error
+          retention-days: 400
+
+  deploy:
+    needs: gate
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: production          # configure required reviewers + main-only deployment branch policy
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.production_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Deploy
+        id: deploy
+        env:
+          PRODUCTION_REF: ${{ needs.gate.outputs.production_ref }}
+        run: |
+          # Integration point: the organisation's deployment tooling lives in deploy/deploy.sh
+          # (Helm, Terraform, Octopus, Argo CD trigger ...). The gate above has already proven
+          # the content; this step must deploy exactly PRODUCTION_REF.
+          if [ -x deploy/deploy.sh ]; then
+            deploy/deploy.sh "$PRODUCTION_REF"
+          else
+            echo "::error::deploy/deploy.sh not found - configure the deployment integration"
+            exit 1
+          fi
+          echo "deployment_id=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - name: Final traceability (with deployment record)
+        if: always() && steps.deploy.outcome == 'success'
+        env:
+          PRODUCTION_REF: ${{ needs.gate.outputs.production_ref }}
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
+          DEPLOYMENT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/build_traceability.py --repo . --production-ref "$PRODUCTION_REF" \
+            --deployment-id "$DEPLOYMENT_ID" --deployment-environment production \
+            --deployed-by "$GITHUB_ACTOR" --deployment-url "$DEPLOYMENT_URL" \
+            --audit-file "$AUDIT_DIR/deployment.jsonl" --audit-required \
+            --output "$AUDIT_DIR/traceability-production.json"
+      - name: Record deployment
+        if: always()
+        env:
+          RELEASE_ID: ${{ needs.gate.outputs.release_id }}
+          OUTCOME: ${{ steps.deploy.outcome }}
+          PRODUCTION_REF: ${{ needs.gate.outputs.production_ref }}
+        run: |
+          python scripts/create_audit_report.py --append "$AUDIT_DIR/deployment.jsonl" \
+            --action PRODUCTION_DEPLOYMENT --result "${OUTCOME^^}" --release-id "$RELEASE_ID" \
+            --details "{\"production_ref\": \"$PRODUCTION_REF\"}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit-production-deploy-${{ github.run_id }}-${{ github.run_attempt }}
+          path: audit/out/
+          if-no-files-found: error
+          retention-days: 400

@@ -1,0 +1,54 @@
+%% Enterprise Release Governance - target architecture
+flowchart LR
+    subgraph DEV["Developer workstation (untrusted, optional controls)"]
+        D1[Developer clone]
+        H1["hooks/pre-push<br/>hooks/post-merge<br/><i>convenience only</i>"]
+        D1 -. optional .-> H1
+    end
+
+    subgraph GHE["GitHub Enterprise (authoritative)"]
+        BP["Branch protection / rulesets<br/>main · stage · test · feature/*"]
+        CO["CODEOWNERS<br/>release-managers · uat-leads"]
+        subgraph DATA["Governance data (versioned, reviewed)"]
+            MAN[release-manifest.yaml]
+            REG["uat-registry.json<br/>(append-only)"]
+            SCH[JSON Schemas]
+        end
+        subgraph CI["GitHub Actions - central validation"]
+            PRV[pr-validation]
+            MV[manifest-validation]
+            UV[uat-validation]
+            RV[release-validation]
+            PG[production-gate]
+            AP[audit-publish]
+        end
+        ENV["Environment: production<br/>required reviewers"]
+    end
+
+    subgraph ENGINE["Validation engine (scripts/)"]
+        VM[validate_manifest.py]
+        VU[validate_uat_registry.py]
+        VR[validate_release.py]
+        VC["verify_release_contents.py<br/>set-proof algorithm"]
+        DT[detect_test_merge.py]
+        TR[build_traceability.py]
+        AR[create_audit_report.py]
+    end
+
+    UAT[(UAT evidence store)]
+    AUD[(Audit artifacts<br/>400-day retention / SIEM)]
+    PROD[(Production)]
+
+    D1 -- push / PR --> BP
+    BP --> PRV & MV & UV & RV & PG
+    CO --> DATA
+    PRV --> DT & VM & VU
+    MV --> VM & VR
+    UV --> VU
+    RV --> VR
+    PG --> VR & TR
+    VR --> VM & VU & VC
+    MAN & REG & SCH --> ENGINE
+    REG -. evidence links .-> UAT
+    PG -- gate passed --> ENV --> PROD
+    PRV & MV & UV & RV & PG -- audit JSONL --> AP --> AR --> AUD

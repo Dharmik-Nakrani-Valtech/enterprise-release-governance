@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.example.com/enterprise-release-governance/schemas/uat-registry.schema.json",
+  "title": "UAT Registry",
+  "description": "Append-only ledger of UAT decisions. Each entry binds a feature version to an exact commit SHA, an approver, a timestamp and evidence.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "registry_id", "updated_at", "entries"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "registry_id": { "type": "string", "minLength": 3 },
+    "updated_at": { "type": "string", "minLength": 10 },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry_id",
+        "feature_id",
+        "version",
+        "branch",
+        "commit_sha",
+        "status",
+        "approver",
+        "timestamp",
+        "evidence"
+      ],
+      "properties": {
+        "entry_id": { "type": "string", "pattern": "^UAT-[0-9]{4,}$" },
+        "feature_id": { "type": "string", "pattern": "^[A-Z][A-Z0-9_-]{1,49}$" },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"
+        },
+        "branch": { "type": "string", "pattern": "^feature/[A-Za-z0-9._/-]+$" },
+        "commit_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "status": { "type": "string", "enum": ["PASSED", "FAILED", "PENDING", "REVOKED"] },
+        "approver": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "name", "role"],
+          "properties": {
+            "id": { "type": "string", "minLength": 2 },
+            "name": { "type": "string", "minLength": 2 },
+            "role": { "type": "string", "minLength": 2 },
+            "email": { "type": "string", "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" }
+          }
+        },
+        "timestamp": { "type": "string", "minLength": 10 },
+        "valid_until": { "type": "string", "minLength": 10 },
+        "environment": { "type": "string", "enum": ["test", "uat", "stage"] },
+        "pull_requests": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "uniqueItems": true
+        },
+        "work_items": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$" },
+          "uniqueItems": true
+        },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/evidence" }
+        },
+        "comments": { "type": "string", "maxLength": 2000 },
+        "supersedes": { "type": "string", "pattern": "^UAT-[0-9]{4,}$" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "enum": ["PASSED", "FAILED", "REVOKED"] } } },
+          "then": { "properties": { "evidence": { "minItems": 1 } } }
+        },
+        {
+          "if": { "properties": { "status": { "enum": ["FAILED", "REVOKED"] } } },
+          "then": { "required": ["comments"] }
+        }
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "uri"],
+      "properties": {
+        "type": { "type": "string", "enum": ["test-report", "sign-off", "defect-report", "screenshot", "ticket", "other"] },
+        "uri": { "type": "string", "pattern": "^(https://|s3://|artifact://).+" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "description": { "type": "string", "maxLength": 500 }
+      }
+    }
+  }
+}

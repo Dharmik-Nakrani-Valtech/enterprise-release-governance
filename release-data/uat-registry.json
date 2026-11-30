@@ -1,0 +1,91 @@
+{
+  "schema_version": "1.0",
+  "registry_id": "UAT-REGISTRY-ENTERPRISE",
+  "updated_at": "2026-11-27T16:30:00Z",
+  "entries": [
+    {
+      "entry_id": "UAT-0001",
+      "feature_id": "PAYMENT",
+      "version": "2.2.0",
+      "branch": "feature/payment",
+      "commit_sha": "1d2e3f40516273849a0b1c2d3e4f5a6b7c8d9e0f",
+      "status": "PASSED",
+      "approver": { "id": "uat.lead.payments", "name": "Payments UAT Lead", "role": "UAT Lead", "email": "uat.lead.payments@example.com" },
+      "timestamp": "2026-10-30T14:00:00Z",
+      "environment": "uat",
+      "pull_requests": [95],
+      "work_items": ["PAY-410"],
+      "evidence": [
+        { "type": "test-report", "uri": "https://evidence.example.com/uat/PAYMENT/2.2.0/report.html", "sha256": "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a" }
+      ],
+      "comments": "Released in RP-2026-11-01"
+    },
+    {
+      "entry_id": "UAT-0002",
+      "feature_id": "PAYMENT",
+      "version": "2.3.0",
+      "branch": "feature/payment",
+      "commit_sha": "3f6c2a9d8e1b47c0a5d29e8f71b3c4d5e6f70812",
+      "status": "PENDING",
+      "approver": { "id": "uat.lead.payments", "name": "Payments UAT Lead", "role": "UAT Lead" },
+      "timestamp": "2026-11-18T09:00:00Z",
+      "environment": "uat",
+      "pull_requests": [101, 108],
+      "work_items": ["PAY-455"],
+      "evidence": [],
+      "comments": "UAT cycle started"
+    },
+    {
+      "entry_id": "UAT-0003",
+      "feature_id": "PAYMENT",
+      "version": "2.3.0",
+      "branch": "feature/payment",
+      "commit_sha": "3f6c2a9d8e1b47c0a5d29e8f71b3c4d5e6f70812",
+      "status": "PASSED",
+      "approver": { "id": "uat.lead.payments", "name": "Payments UAT Lead", "role": "UAT Lead", "email": "uat.lead.payments@example.com" },
+      "timestamp": "2026-11-20T15:45:00Z",
+      "valid_until": "2027-02-20T00:00:00Z",
+      "environment": "uat",
+      "pull_requests": [101, 108],
+      "work_items": ["PAY-455", "PAY-461"],
+      "evidence": [
+        { "type": "test-report", "uri": "https://evidence.example.com/uat/PAYMENT/2.3.0/report.html", "sha256": "ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d" },
+        { "type": "sign-off", "uri": "https://evidence.example.com/uat/PAYMENT/2.3.0/signoff.pdf" }
+      ],
+      "supersedes": "UAT-0002"
+    },
+    {
+      "entry_id": "UAT-0004",
+      "feature_id": "CUSTOMER",
+      "version": "1.8.0",
+      "branch": "feature/customer",
+      "commit_sha": "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+      "status": "PASSED",
+      "approver": { "id": "uat.lead.customer", "name": "Customer UAT Lead", "role": "UAT Lead", "email": "uat.lead.customer@example.com" },
+      "timestamp": "2026-11-21T11:20:00Z",
+      "environment": "uat",
+      "pull_requests": [102],
+      "work_items": ["CUS-220"],
+      "evidence": [
+        { "type": "test-report", "uri": "https://evidence.example.com/uat/CUSTOMER/1.8.0/report.html", "sha256": "e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683" }
+      ]
+    },
+    {
+      "entry_id": "UAT-0005",
+      "feature_id": "REPORTING",
+      "version": "1.1.0",
+      "branch": "feature/reporting",
+      "commit_sha": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
+      "status": "FAILED",
+      "approver": { "id": "uat.lead.reporting", "name": "Reporting UAT Lead", "role": "UAT Lead", "email": "uat.lead.reporting@example.com" },
+      "timestamp": "2026-11-22T17:05:00Z",
+      "environment": "uat",
+      "pull_requests": [103],
+      "work_items": ["REP-77"],
+      "evidence": [
+        { "type": "defect-report", "uri": "https://evidence.example.com/uat/REPORTING/1.1.0/DEF-881.html" }
+      ],
+      "comments": "Export totals incorrect (DEF-881). Blocked from RP-2026-12-01."
+    }
+  ]
+}

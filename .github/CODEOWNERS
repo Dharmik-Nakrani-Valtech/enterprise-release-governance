@@ -1,0 +1,13 @@
+# Governance-critical paths. Combine with "Require review from Code Owners" in
+# branch protection so these files cannot change without the owning team.
+# Replace "your-org" with your GitHub Enterprise organisation slug.
+
+*                                   @AGCO-OneDigital/platform-engineering
+
+/release-data/release-manifest.yaml @AGCO-OneDigital/release-managers
+/release-data/uat-registry.json     @AGCO-OneDigital/uat-leads
+/schemas/                           @AGCO-OneDigital/release-managers @AGCO-OneDigital/security-engineering
+/scripts/                           @AGCO-OneDigital/release-managers @AGCO-OneDigital/security-engineering
+/.github/                           @AGCO-OneDigital/release-managers @AGCO-OneDigital/security-engineering
+/hooks/                             @AGCO-OneDigital/platform-engineering
+/docs/branch-protection.md          @AGCO-OneDigital/security-engineering

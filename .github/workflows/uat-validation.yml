@@ -1,0 +1,72 @@
+# UAT Validation - guards the UAT registry (the ledger of approvals).
+#  * schema + semantic + conflict checks
+#  * append-only: existing entries may never be edited or deleted
+#  * segregation of duties: the PR author cannot add an approval naming themselves
+# Required status check on main: "UAT Validation / validate-registry"
+name: UAT Validation
+
+on:
+  pull_request:
+    paths:
+      - "release-data/uat-registry.json"
+      - "schemas/uat-registry.schema.json"
+      - "scripts/validate_uat_registry.py"
+      - "scripts/governance_common.py"
+  push:
+    branches: [main]
+    paths:
+      - "release-data/uat-registry.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AUDIT_DIR: audit/out
+
+jobs:
+  validate-registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Resolve baseline registry
+        id: baseline
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base=""
+          if [ "$EVENT" = "pull_request" ]; then base="$PR_BASE_SHA"; fi
+          if [ "$EVENT" = "push" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then base="$PUSH_BEFORE"; fi
+          mkdir -p "$RUNNER_TEMP/baseline"
+          if [ -n "$base" ] && git cat-file -e "$base:release-data/uat-registry.json" 2>/dev/null; then
+            git show "$base:release-data/uat-registry.json" > "$RUNNER_TEMP/baseline/uat-registry.json"
+            echo "path=$RUNNER_TEMP/baseline/uat-registry.json" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Validate UAT registry
+        env:
+          BASELINE: ${{ steps.baseline.outputs.path }}
+          SUBMITTER: ${{ github.event.pull_request.user.login || github.actor }}
+        run: |
+          args=()
+          if [ -n "$BASELINE" ]; then args+=(--baseline "$BASELINE"); fi
+          python scripts/validate_uat_registry.py "${args[@]}" --submitter "$SUBMITTER" \
+            --audit-file "$AUDIT_DIR/uat-validation.jsonl" --audit-required \
+            --output "$AUDIT_DIR/uat-validation.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit-uat-${{ github.run_id }}-${{ github.run_attempt }}
+          path: audit/out/
+          if-no-files-found: warn
+          retention-days: 90

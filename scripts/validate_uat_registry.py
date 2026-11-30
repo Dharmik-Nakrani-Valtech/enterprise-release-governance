@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Validate the centralized UAT registry (schema, semantics, conflicts, append-only history).
+
+Usage:
+    python scripts/validate_uat_registry.py [--registry release-data/uat-registry.json]
+        [--baseline previous-registry.json]   # enforce append-only vs. the base branch
+        [--submitter <github-login>]           # segregation of duties for new entries
+        [--audit-file audit/out/uat.jsonl] [--output result.json]
+
+Exit codes: 0 valid, 1 invalid, 2 file missing/corrupt, 3 mandatory audit failed.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from governance_common import (  # noqa: E402
+    DEFAULT_REGISTRY, EXIT_AUDIT_FAILURE, EXIT_OK, EXIT_USAGE_OR_INFRA, EXIT_VALIDATION_FAILED,
+    REGISTRY_SCHEMA, AuditError, AuditLogger, DataLoadError, ValidationResult, annotate,
+    canonical_json, load_json_file, parse_timestamp, schema_errors, utc_now, write_json,
+)
+
+PASSED, FAILED, PENDING, REVOKED = "PASSED", "FAILED", "PENDING", "REVOKED"
+# When two decisions are equally recent, the most restrictive wins (fail closed).
+RESTRICTIVENESS = {REVOKED: 3, FAILED: 2, PENDING: 1, PASSED: 0}
+CLOCK_SKEW_SECONDS = 300
+
+
+def _ts(entry: dict[str, Any]):
+    try:
+        return parse_timestamp(entry.get("timestamp"))
+    except (ValueError, TypeError):
+        return None
+
+
+def entries_for(registry: dict[str, Any], feature_id: str, version: str | None = None) -> list[dict[str, Any]]:
+    selected = [e for e in registry.get("entries", [])
+                if e.get("feature_id") == feature_id and (version is None or e.get("version") == version)]
+    return sorted(selected, key=lambda e: (_ts(e) is not None, _ts(e) or 0, RESTRICTIVENESS.get(e.get("status"), 9)))
+
+
+def effective_entry(registry: dict[str, Any], feature_id: str, version: str | None = None) -> dict[str, Any] | None:
+    """Latest decision for a feature (optionally a specific version).
+
+    Ties on timestamp resolve to the most restrictive status; a REVOKED entry
+    for a version always wins over an older PASSED entry.
+    """
+    selected = entries_for(registry, feature_id, version)
+    return selected[-1] if selected else None
+
+
+def validate_registry_data(raw: Any, *, baseline: dict[str, Any] | None = None, submitter: str | None = None,
+                           schema_path: Path = REGISTRY_SCHEMA) -> ValidationResult:
+    result = ValidationResult()
+    if not isinstance(raw, dict):
+        result.error("STRUCTURE: registry root must be an object")
+        return result
+    for message in schema_errors(raw, schema_path):
+        result.error(message)
+
+    entries = [e for e in raw.get("entries", []) if isinstance(e, dict)]
+    now = utc_now()
+
+    # Unique entry ids
+    ids: dict[str, int] = defaultdict(int)
+    for entry in entries:
+        ids[entry.get("entry_id")] += 1
+    for entry_id, count in ids.items():
+        if count > 1:
+            result.error(f"DUPLICATE: entry_id {entry_id} appears {count} times")
+
+    # Timestamps
+    latest_ts = None
+    for entry in entries:
+        ts = _ts(entry)
+        if ts is None:
+            result.error(f"TIMESTAMP: {entry.get('entry_id')} has invalid/naive timestamp {entry.get('timestamp')!r}")
+            continue
+        if (ts - now).total_seconds() > CLOCK_SKEW_SECONDS:
+            result.error(f"TIMESTAMP: {entry.get('entry_id')} timestamp {entry.get('timestamp')} is in the future")
+        latest_ts = ts if latest_ts is None or ts > latest_ts else latest_ts
+        if entry.get("valid_until"):
+            try:
+                if parse_timestamp(entry["valid_until"]) <= ts:
+                    result.error(f"TIMESTAMP: {entry.get('entry_id')} valid_until precedes timestamp")
+            except ValueError as exc:
+                result.error(f"TIMESTAMP: {entry.get('entry_id')} valid_until invalid: {exc}")
+    try:
+        updated = parse_timestamp(raw.get("updated_at"))
+        if latest_ts and updated < latest_ts:
+            result.warn("TIMESTAMP: updated_at is older than the newest entry")
+    except (ValueError, TypeError) as exc:
+        result.error(f"TIMESTAMP: updated_at invalid: {exc}")
+
+    # Conflicts per feature/version
+    by_version: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for entry in entries:
+        by_version[(entry.get("feature_id"), entry.get("version"))].append(entry)
+    for (fid, version), group in by_version.items():
+        passed_shas = {e.get("commit_sha") for e in group if e.get("status") == PASSED}
+        if len(passed_shas) > 1:
+            result.error(f"CONFLICT: {fid} {version} PASSED for multiple commits {sorted(passed_shas)}; "
+                         "a version must map to exactly one commit")
+        branches = {e.get("branch") for e in group}
+        if len(branches) > 1:
+            result.error(f"CONFLICT: {fid} {version} recorded on multiple branches {sorted(branches)}")
+        by_ts: dict[Any, set] = defaultdict(set)
+        for e in group:
+            if _ts(e):
+                by_ts[_ts(e)].add(e.get("status"))
+        for ts, statuses in by_ts.items():
+            if len(statuses) > 1:
+                result.error(f"CONFLICT: {fid} {version} has contradictory statuses {sorted(statuses)} at the same timestamp")
+
+    # Feature -> branch consistency
+    feature_branches: dict[str, set] = defaultdict(set)
+    for entry in entries:
+        feature_branches[entry.get("feature_id")].add(entry.get("branch"))
+    for fid, branches in feature_branches.items():
+        if len(branches) > 1:
+            result.warn(f"BRANCH: feature {fid} spans branches {sorted(b for b in branches if b)} (re-created branch?)")
+
+    # Supersedes references
+    known = set(ids)
+    for entry in entries:
+        ref = entry.get("supersedes")
+        if ref and ref not in known:
+            result.error(f"REFERENCE: {entry.get('entry_id')} supersedes unknown entry {ref}")
+        if ref == entry.get("entry_id"):
+            result.error(f"REFERENCE: {entry.get('entry_id')} supersedes itself")
+
+    # Append-only history vs. baseline (protects against rewriting past approvals)
+    if baseline is not None:
+        current = {e.get("entry_id"): e for e in entries}
+        baseline_entries = [e for e in baseline.get("entries", []) if isinstance(e, dict)]
+        baseline_max = max((t for t in (_ts(e) for e in baseline_entries) if t), default=None)
+        for old in baseline_entries:
+            new = current.get(old.get("entry_id"))
+            if new is None:
+                result.error(f"HISTORY: entry {old.get('entry_id')} was deleted (registry is append-only)")
+            elif canonical_json(new) != canonical_json(old):
+                result.error(f"HISTORY: entry {old.get('entry_id')} was modified (registry is append-only; add a new entry instead)")
+        baseline_ids = {e.get("entry_id") for e in baseline_entries}
+        for entry in entries:
+            if entry.get("entry_id") in baseline_ids:
+                continue
+            ts = _ts(entry)
+            if baseline_max and ts and ts < baseline_max:
+                result.warn(f"HISTORY: new entry {entry.get('entry_id')} is back-dated before the previous registry head")
+            if submitter and str(entry.get("approver", {}).get("id", "")).lower() == submitter.lower():
+                result.error(f"SEGREGATION: {submitter} submitted entry {entry.get('entry_id')} naming themselves as approver")
+    elif submitter:
+        result.warn("SEGREGATION: --submitter given without --baseline; cannot identify new entries")
+
+    return result
+
+
+def load_and_validate_registry(path: Path, *, baseline_path: Path | None = None, submitter: str | None = None,
+                               schema_path: Path = REGISTRY_SCHEMA) -> tuple[ValidationResult, dict[str, Any] | None]:
+    result = ValidationResult()
+    try:
+        raw = load_json_file(path)
+    except DataLoadError as exc:
+        result.error(f"LOAD: {exc}")
+        return result, None
+    baseline = None
+    if baseline_path is not None:
+        try:
+            baseline = load_json_file(baseline_path)
+        except DataLoadError as exc:
+            result.error(f"LOAD: baseline registry unusable: {exc}")
+    result.extend(validate_registry_data(raw, baseline=baseline, submitter=submitter, schema_path=schema_path))
+    return result, raw if isinstance(raw, dict) else None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY)
+    parser.add_argument("--schema", type=Path, default=REGISTRY_SCHEMA)
+    parser.add_argument("--baseline", type=Path, help="registry from the target branch, for append-only enforcement")
+    parser.add_argument("--submitter", help="login of the person proposing the change")
+    parser.add_argument("--audit-file", type=Path)
+    parser.add_argument("--audit-required", action="store_true")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args(argv)
+
+    if not args.registry.exists():
+        annotate("error", f"UAT registry not found: {args.registry}")
+        return EXIT_USAGE_OR_INFRA
+    baseline = args.baseline if args.baseline and args.baseline.exists() else None
+    if args.baseline and baseline is None:
+        annotate("warning", f"Baseline {args.baseline} not found (new registry?); append-only check skipped")
+
+    result, registry = load_and_validate_registry(args.registry, baseline_path=baseline,
+                                                  submitter=args.submitter, schema_path=args.schema)
+    try:
+        audit = AuditLogger(args.audit_file, required=args.audit_required, source="validate_uat_registry")
+        audit.log("UAT_REGISTRY_VALIDATION", "PASSED" if result.valid else "FAILED",
+                  details={"registry": str(args.registry), "entries": len((registry or {}).get("entries", [])),
+                           **result.to_dict()})
+    except AuditError as exc:
+        annotate("error", f"AUDIT FAILURE: {exc}")
+        return EXIT_AUDIT_FAILURE
+
+    for warning in result.warnings:
+        annotate("warning", warning)
+    for error in result.errors:
+        annotate("error", error)
+    if args.output:
+        write_json(args.output, result.to_dict())
+
+    if result.valid:
+        print(f"UAT registry VALID: {args.registry} ({len(registry.get('entries', []))} entries)")
+        return EXIT_OK
+    print(f"UAT registry INVALID: {len(result.errors)} error(s)")
+    return EXIT_USAGE_OR_INFRA if any(e.startswith("LOAD:") for e in result.errors) else EXIT_VALIDATION_FAILED
+
+
+if __name__ == "__main__":
+    sys.exit(main())

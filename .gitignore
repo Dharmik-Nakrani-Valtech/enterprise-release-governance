@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Generated audit output (published as CI artifacts, never committed)
+audit/out/
+*.jsonl
+*.tmp
+
+# Local, non-authoritative hook metadata
+.git/release-governance/
+
+# Secrets must never be committed
+.env
+.env.*
+*.pem
+*.key
+credentials*.json
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

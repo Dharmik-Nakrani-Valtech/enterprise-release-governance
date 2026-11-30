@@ -1,0 +1,31 @@
+%% Release flow - from feature development to Production
+flowchart TD
+    A[feature/* branch from main] --> B[PR feature/* -> test]
+    B --> C{pr-validation}
+    C -- fail --> X1[PR blocked]
+    C -- pass --> D[Merge into test<br/>merge commit only]
+    D --> E[UAT on test environment]
+    E --> F{UAT result}
+    F -- PASSED --> G["UAT lead PR: append PASSED entry<br/>feature · version · commit_sha · evidence"]
+    F -- FAILED --> H[Append FAILED entry<br/>feature auto-forbidden]
+    G --> I{uat-validation<br/>schema · append-only · SoD}
+    H --> I
+    I --> J["Release manager creates release/RP-*<br/>from main and merges each<br/>APPROVED commit_sha with --no-ff"]
+    J --> K[Update release-manifest.yaml]
+    K --> L{manifest-validation}
+    L --> M{release-validation<br/>commit-set proof}
+    M -- fail --> X2[Release blocked + audit]
+    M -- pass --> N[PR release/RP-* -> stage]
+    N --> O[Stage deployment + smoke tests]
+    O --> P[PR release/RP-* -> main<br/>2 approvals + CODEOWNERS]
+    P --> Q{production-gate}
+    Q -- fail --> X3[Merge blocked + audit]
+    Q -- pass --> R[Merge commit on main]
+    R --> S{production-gate on push<br/>re-verify merged commit}
+    S --> T[Environment approval]
+    T --> U[Deploy exact SHA]
+    U --> V[Traceability + audit published]
+
+    TM[["Accidental test -> feature/payment"]] -. detected by .-> C
+    TM -. commits rejected by .-> M
+    TM -. commits rejected by .-> Q

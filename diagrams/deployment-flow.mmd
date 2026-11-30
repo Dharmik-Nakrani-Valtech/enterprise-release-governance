@@ -1,0 +1,34 @@
+%% Deployment flow - production-gate.yml
+sequenceDiagram
+    autonumber
+    actor RM as Release Manager
+    participant GH as GitHub Enterprise
+    participant PG as production-gate (gate job)
+    participant ENG as Validation engine
+    participant ENV as Environment "production"
+    participant DEP as deploy job
+    participant AP as audit-publish
+    participant P as Production
+
+    RM->>GH: PR release/RP-2026-12-01 -> main
+    GH->>PG: pull_request event (fresh runner, fetch-depth 0)
+    PG->>ENG: detect_test_merge --check-branches
+    PG->>ENG: validate_release --verify-git
+    ENG-->>PG: proof holds? (Release == Approved - Rejected - Test artifacts)
+    PG->>ENG: build_traceability --pre-deployment
+    alt any failure (unknown feature, failed UAT, manifest error, traceability gap, audit failure)
+        PG-->>GH: required check FAILED - merge blocked
+        PG->>AP: audit artifact (BLOCKED)
+    else all checks pass
+        PG-->>GH: required check PASSED
+        RM->>GH: merge (2 approvals + CODEOWNERS)
+        GH->>PG: push event on main - re-verify merged commit
+        PG->>ENV: request deployment
+        ENV->>RM: required reviewer approval
+        RM->>ENV: approve
+        ENV->>DEP: run with exact production SHA
+        DEP->>P: deploy SHA
+        DEP->>ENG: build_traceability (with deployment id)
+        DEP->>AP: audit artifacts (DEPLOYED)
+    end
+    AP->>AP: create_audit_report (verify hash chains, 400-day retention)

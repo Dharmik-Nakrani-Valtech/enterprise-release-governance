@@ -1,0 +1,78 @@
+# Release Validation - proves the commit content of a release branch.
+# Runs on pushes to release/** and on PRs from release/* into stage or main.
+# Required status check on stage and main: "Release Validation / validate-release"
+name: Release Validation
+
+on:
+  push:
+    branches: ["release/**"]
+  pull_request:
+    branches: [stage, main]
+  workflow_dispatch:
+    inputs:
+      release_ref:
+        description: "Release ref or SHA to verify (default: manifest release_branch)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AUDIT_DIR: audit/out
+
+jobs:
+  validate-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # all branches + full history (fresh runner, no local metadata)
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Determine refs
+        id: refs
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PUSH_SHA: ${{ github.sha }}
+          PUSH_REF: ${{ github.ref_name }}
+          INPUT_REF: ${{ inputs.release_ref }}
+        run: |
+          case "$EVENT" in
+            pull_request) echo "release_ref=$PR_HEAD_SHA" >> "$GITHUB_OUTPUT"; echo "branch=$PR_HEAD_REF" >> "$GITHUB_OUTPUT" ;;
+            push)         echo "release_ref=$PUSH_SHA"    >> "$GITHUB_OUTPUT"; echo "branch=$PUSH_REF"    >> "$GITHUB_OUTPUT" ;;
+            *)            echo "release_ref=${INPUT_REF}" >> "$GITHUB_OUTPUT"; echo "branch="             >> "$GITHUB_OUTPUT" ;;
+          esac
+      - name: Validate release content, UAT approval and manifest integrity
+        env:
+          RELEASE_REF: ${{ steps.refs.outputs.release_ref }}
+          RELEASE_BRANCH: ${{ steps.refs.outputs.branch }}
+        run: |
+          args=(--verify-git --repo . --base-ref origin/main)
+          [ -n "$RELEASE_REF" ] && args+=(--release-ref "$RELEASE_REF")
+          [ -n "$RELEASE_BRANCH" ] && args+=(--expected-release-branch "$RELEASE_BRANCH")
+          python scripts/validate_release.py "${args[@]}" \
+            --audit-file "$AUDIT_DIR/release-validation.jsonl" --audit-required \
+            --output "$AUDIT_DIR/release-validation.json"
+      - name: Consolidate audit
+        if: always()
+        run: |
+          python scripts/create_audit_report.py --input "$AUDIT_DIR" \
+            --output "$AUDIT_DIR/release-validation-audit-report.json" --require-events
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit-release-validation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: audit/out/
+          if-no-files-found: error
+          retention-days: 400
