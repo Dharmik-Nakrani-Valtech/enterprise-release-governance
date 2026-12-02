@@ -68,6 +68,15 @@ def test_scenario_a_detection_of_test_merge(scenario):
     assert not [f for f in clean if f.severity in ("CRITICAL", "HIGH")]
 
 
+def test_test_only_commits_not_masked_by_another_contaminated_feature(scenario):
+    """A second feature branch that also contains the test merge must not hide temporary test code."""
+    repo, s = scenario
+    repo.git("branch", "feature/payment-copy", "feature/payment")
+    findings = detect_in_range(GitRepo(repo.path), "main", "feature/payment", head_branch="feature/payment")
+    only = [f for f in findings if f.code == "TEST_ONLY_COMMITS"]
+    assert only and s["T1"] in only[0].details["commits"]
+
+
 def test_scenario_a_detection_by_message_without_test_ref(scenario, tmp_path):
     """A clone without the test branch still flags the merge by its subject line."""
     repo, s = scenario

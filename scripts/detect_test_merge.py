@@ -122,10 +122,15 @@ def detect_in_range(repo: GitRepo, base: str, head: str, *, integration_branches
     findings: list[Finding] = []
     structural: set[str] = set()
 
-    # Commits reachable from OTHER feature branches are not "direct test commits".
+    # Commits OWNED by other feature branches (their first-parent chain) are not "direct test commits".
+    # Only the first-parent chain is used: a commit that reached another feature branch through a
+    # merge (for example a second branch that also merged test) must not hide temporary test code.
     own_refs = {f"refs/heads/{head_branch}", f"refs/remotes/origin/{head_branch}"} if head_branch else set()
     other_feature_tips = [sha for name, sha in repo.refs(["refs/heads/feature/", "refs/remotes/origin/feature/"]).items()
                           if name not in own_refs]
+    feature_owned: set[str] = set()
+    for tip_sha in set(other_feature_tips):
+        feature_owned.update(repo.rev_list([tip_sha], [base_sha], first_parent=True))
 
     for branch in integration_branches:
         ref, tip = repo.resolve_first(ref_candidates(branch))
@@ -136,7 +141,7 @@ def detect_in_range(repo: GitRepo, base: str, head: str, *, integration_branches
             continue
         fp_all = set(repo.rev_list([tip], [base_sha], first_parent=True))
         fp_merges = set(repo.rev_list([tip], [base_sha], first_parent=True, merges_only=True))
-        direct = set(repo.rev_list([tip], [base_sha, *other_feature_tips], first_parent=True, no_merges=True))
+        direct = set(repo.rev_list([tip], [base_sha], first_parent=True, no_merges=True)) - feature_owned
 
         for merge in merges:
             for parent in repo.parents(merge)[1:]:
