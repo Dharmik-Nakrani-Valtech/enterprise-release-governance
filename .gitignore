@@ -29,3 +29,6 @@ credentials*.json
 *.swp
 .DS_Store
 Thumbs.db
+
+# Acceptance evidence (demo/run_acceptance.py) - attach to the review, do not commit
+acceptance-evidence/

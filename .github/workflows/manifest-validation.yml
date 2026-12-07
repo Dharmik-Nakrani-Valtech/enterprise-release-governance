@@ -10,7 +10,7 @@ on:
       - "scripts/validate_manifest.py"
       - "scripts/governance_common.py"
   push:
-    branches: [main, stage, "release/**"]
+    branches: [main, stage, "RS-*", "RP-*"]
     paths:
       - "release-data/release-manifest.yaml"
       - "schemas/release-manifest.schema.json"

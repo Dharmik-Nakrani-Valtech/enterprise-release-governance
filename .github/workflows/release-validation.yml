@@ -1,11 +1,16 @@
 # Release Validation - proves the commit content of a release branch.
-# Runs on pushes to release/** and on PRs from release/* into stage or main.
+# Client process:  RS-YYYY-MM-DD -> stage   (Stage release; selected features, UAT runs on Stage)
+#                  RP-YYYY-MM-DD -> main    (Production release; only UAT-approved features)
+# Runs on pushes to RS-* / RP-* and on PRs into stage or main. The expected target environment is
+# derived from the branch (RS -> stage, RP -> production) so an RS manifest can never pass as production.
 # Required status check on stage and main: "Release Validation / validate-release"
+# Validators come from a trusted commit (.governance-tools/): on PRs the PR base, otherwise
+# origin/main, so a release branch cannot ship its own weakened validator.
 name: Release Validation
 
 on:
   push:
-    branches: ["release/**"]
+    branches: ["RS-*", "RP-*"]
   pull_request:
     branches: [stage, main]
   workflow_dispatch:
@@ -23,6 +28,7 @@ concurrency:
 
 env:
   AUDIT_DIR: audit/out
+  TOOLS: .governance-tools/scripts
 
 jobs:
   validate-release:
@@ -33,41 +39,66 @@ jobs:
         with:
           fetch-depth: 0          # all branches + full history (fresh runner, no local metadata)
           persist-credentials: false
+      - name: Check out trusted governance tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          path: .governance-tools
+          sparse-checkout: |
+            scripts
+            schemas
+            release-data
+            requirements.txt
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt
+          cache-dependency-path: .governance-tools/requirements.txt
+      - run: pip install -r .governance-tools/requirements.txt
       - name: Determine refs
         id: refs
         env:
           EVENT: ${{ github.event_name }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PUSH_SHA: ${{ github.sha }}
           PUSH_REF: ${{ github.ref_name }}
           INPUT_REF: ${{ inputs.release_ref }}
         run: |
+          set -euo pipefail
           case "$EVENT" in
-            pull_request) echo "release_ref=$PR_HEAD_SHA" >> "$GITHUB_OUTPUT"; echo "branch=$PR_HEAD_REF" >> "$GITHUB_OUTPUT" ;;
-            push)         echo "release_ref=$PUSH_SHA"    >> "$GITHUB_OUTPUT"; echo "branch=$PUSH_REF"    >> "$GITHUB_OUTPUT" ;;
-            *)            echo "release_ref=${INPUT_REF}" >> "$GITHUB_OUTPUT"; echo "branch="             >> "$GITHUB_OUTPUT" ;;
+            pull_request) ref="$PR_HEAD_SHA"; branch="$PR_HEAD_REF"
+                          case "$PR_BASE_REF" in stage) target=stage ;; main) target=production ;; *) target= ;; esac ;;
+            push)         ref="$PUSH_SHA";    branch="$PUSH_REF"; target= ;;
+            *)            ref="$INPUT_REF";   branch=;            target= ;;
           esac
+          if [ -z "$target" ]; then
+            case "$branch" in RS-*) target=stage ;; RP-*) target=production ;; esac
+          fi
+          { echo "release_ref=$ref"; echo "branch=$branch"; echo "target=$target"; } >> "$GITHUB_OUTPUT"
       - name: Validate release content, UAT approval and manifest integrity
         env:
           RELEASE_REF: ${{ steps.refs.outputs.release_ref }}
           RELEASE_BRANCH: ${{ steps.refs.outputs.branch }}
+          TARGET: ${{ steps.refs.outputs.target }}
+          RELEASE_ACTOR: ${{ github.event.pull_request.user.login }}
         run: |
-          args=(--verify-git --repo . --base-ref origin/main)
+          # Approver allow-list from the trusted copy, never from the branch under review.
+          args=(--manifest release-data/release-manifest.yaml --registry release-data/uat-registry.json
+                --approvers .governance-tools/release-data/uat-approvers.json --verify-git --repo . --base-ref origin/main)
           [ -n "$RELEASE_REF" ] && args+=(--release-ref "$RELEASE_REF")
           [ -n "$RELEASE_BRANCH" ] && args+=(--expected-release-branch "$RELEASE_BRANCH")
-          python scripts/validate_release.py "${args[@]}" \
+          [ -n "$TARGET" ] && args+=(--expected-target "$TARGET")
+          [ -n "$RELEASE_ACTOR" ] && args+=(--release-actor "$RELEASE_ACTOR")
+          python "$TOOLS/validate_release.py" "${args[@]}" \
             --audit-file "$AUDIT_DIR/release-validation.jsonl" --audit-required \
             --output "$AUDIT_DIR/release-validation.json"
       - name: Consolidate audit
         if: always()
         run: |
-          python scripts/create_audit_report.py --input "$AUDIT_DIR" \
+          python "$TOOLS/create_audit_report.py" --input "$AUDIT_DIR" \
             --output "$AUDIT_DIR/release-validation-audit-report.json" --require-events
       - uses: actions/upload-artifact@v4
         if: always()

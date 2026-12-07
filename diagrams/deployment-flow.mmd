@@ -10,7 +10,7 @@ sequenceDiagram
     participant AP as audit-publish
     participant P as Production
 
-    RM->>GH: PR release/RP-2026-12-01 -> main
+    RM->>GH: PR RP-2026-12-01 -> main
     GH->>PG: pull_request event (fresh runner, fetch-depth 0)
     PG->>ENG: detect_test_merge --check-branches
     PG->>ENG: validate_release --verify-git

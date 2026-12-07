@@ -7,6 +7,7 @@ Usage:
         [--release-id RP-2026-12-01] [--require-events]
 
     # record a manual governance action (e.g. an approved recovery)
+    # In CI only; elsewhere use the Governance Record workflow (or --local-draft for a non-evidence draft)
     python scripts/create_audit_report.py --append audit/out/manual.jsonl --action RECOVERY_APPROVED \
         --result INFO --release-id RP-2026-12-01 --feature PAYMENT --details '{"ticket":"CHG-1"}'
 
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -125,13 +127,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--feature")
     parser.add_argument("--version")
     parser.add_argument("--details", default="{}")
+    parser.add_argument("--local-draft", action="store_true",
+                        help="outside CI: write a draft marked local_draft=true (never evidence)")
     args = parser.parse_args(argv)
 
     if args.append:
         if not args.action:
             parser.error("--append requires --action")
+        in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
+        if not in_ci and not args.local_draft:
+            # Task 7: a governance decision written to a file in one clone exists nowhere else.
+            annotate("error", "LOCAL_ONLY: manual governance events must be recorded centrally - run the "
+                              "'Governance Record' workflow (gh workflow run governance-record.yml -f action=... "
+                              "-f release_id=... -f details='{...}'), or pass --local-draft for a non-evidence draft")
+            return EXIT_USAGE_OR_INFRA
         try:
             details = json.loads(args.details)
+            if not isinstance(details, dict):
+                raise json.JSONDecodeError("details must be a JSON object", args.details, 0)
+            if not in_ci:
+                details["local_draft"] = True
             AuditLogger(args.append, required=True, source="manual").log(
                 args.action, args.result, feature=args.feature, version=args.version,
                 release=args.release_id, details=details)

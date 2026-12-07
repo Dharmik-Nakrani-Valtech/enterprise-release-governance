@@ -2,16 +2,17 @@
 flowchart LR
     subgraph DEV["Developer workstation (untrusted, optional controls)"]
         D1[Developer clone]
-        H1["hooks/pre-push<br/>hooks/post-merge<br/><i>convenience only</i>"]
+        H1[".githooks/pre-push<br/>.githooks/post-merge<br/><i>convenience only</i>"]
         D1 -. optional .-> H1
     end
 
     subgraph GHE["GitHub Enterprise (authoritative)"]
-        BP["Branch protection / rulesets<br/>main · stage · test · feature/*"]
-        CO["CODEOWNERS<br/>release-managers · uat-leads"]
+        BP["Branch protection / rulesets<br/>main · stage · test · RS-* · RP-* · feature/*"]
+        CO["CODEOWNERS<br/>release-managers · uat-leads · security"]
         subgraph DATA["Governance data (versioned, reviewed)"]
             MAN[release-manifest.yaml]
-            REG["uat-registry.json<br/>(append-only)"]
+            REG["uat-registry.json<br/>(append-only, pinned)"]
+            APR["uat-approvers.json<br/>(allow-list, Security)"]
             SCH[JSON Schemas]
         end
         subgraph CI["GitHub Actions - central validation"]
@@ -32,6 +33,7 @@ flowchart LR
         VC["verify_release_contents.py<br/>set-proof algorithm"]
         DT[detect_test_merge.py]
         TR[build_traceability.py]
+        FR["check_feature_records.py<br/>records vs. Stage"]
         AR[create_audit_report.py]
     end
 
@@ -48,7 +50,9 @@ flowchart LR
     RV --> VR
     PG --> VR & TR
     VR --> VM & VU & VC
-    MAN & REG & SCH --> ENGINE
+    MAN & REG & APR & SCH --> ENGINE
+    TOOLS[".governance-tools<br/>trusted copy from PR base<br/>(scripts, schemas, approvers)"] -. executes .-> PG & RV
+    FR -. readiness .-> MAN
     REG -. evidence links .-> UAT
-    PG -- gate passed --> ENV --> PROD
+    PG -- gate passed --> ENV -- "re-verify + SHA identity" --> PROD
     PRV & MV & UV & RV & PG -- audit JSONL --> AP --> AR --> AUD

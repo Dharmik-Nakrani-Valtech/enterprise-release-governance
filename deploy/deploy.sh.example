@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Example deployment integration. Copy to deploy/deploy.sh, make executable, and replace the body.
+# Called by .github/workflows/production-gate.yml as:  deploy/deploy.sh <production_sha>
+set -euo pipefail
+
+sha="${1:?usage: deploy.sh <40-char commit sha>}"
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "refusing: '$sha' is not a full commit SHA" >&2; exit 2; }
+[ "$(git rev-parse HEAD)" = "$sha" ] || { echo "refusing: working tree is not at $sha" >&2; exit 2; }
+
+echo "Deploying $sha"
+# --- replace with the organisation's tooling, e.g.:
+# helm upgrade --install app ./chart --set image.tag="$sha" --wait --atomic
+# terraform apply -auto-approve -var "app_version=$sha"
+echo "deploy.sh.example is a template; configure deploy/deploy.sh" >&2
+exit 1

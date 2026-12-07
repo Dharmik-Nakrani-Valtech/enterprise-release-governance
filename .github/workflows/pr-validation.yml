@@ -73,6 +73,7 @@ jobs:
           BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
           HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
+          # Shared branches (never merged into a feature or release branch): test, stage and every RS-*.
           # PRs INTO test legitimately do not contain test; every other target must be clean.
           if [ "$BASE_BRANCH" = "test" ]; then
             echo "PR targets test - integration content check runs against main instead"
@@ -81,7 +82,7 @@ jobs:
           python scripts/detect_test_merge.py \
             --base "$BASE_SHA" --head "$HEAD_SHA" \
             --base-branch "$BASE_BRANCH" --head-branch "$HEAD_BRANCH" \
-            --integration-branch test \
+            --integration-branch test --integration-branch stage --integration-branch 'RS-*' \
             --audit-file "$AUDIT_DIR/test-merge-detection.jsonl" --audit-required \
             --output "$AUDIT_DIR/test-merge-detection.json"
       - uses: actions/upload-artifact@v4
@@ -120,6 +121,7 @@ jobs:
           fi
           python scripts/validate_uat_registry.py \
             --baseline "$RUNNER_TEMP/baseline/uat-registry.json" --submitter "$PR_AUTHOR" \
+            --approvers release-data/uat-approvers.json \
             --audit-file "$AUDIT_DIR/governance-data.jsonl" --audit-required
       - name: Cross-validate manifest against registry (data level)
         env:
@@ -135,7 +137,8 @@ jobs:
           [ "$code" -eq 0 ] && exit 0
           # Block when the PR touches governance data or targets stage/main; warn otherwise.
           if git diff --name-only "$BASE_SHA" HEAD | grep -q '^release-data/' \
-             || [ "$BASE_BRANCH" = "main" ] || [ "$BASE_BRANCH" = "stage" ]; then
+             || [ "$BASE_BRANCH" = "main" ] || [ "$BASE_BRANCH" = "stage" ] \
+             || [[ "$BASE_BRANCH" == RS-* || "$BASE_BRANCH" == RP-* ]]; then
             exit "$code"
           fi
           echo "::warning::Release data cross-validation failed (non-blocking for PRs into $BASE_BRANCH)"

@@ -1,6 +1,6 @@
 %% Traceability chain produced by scripts/build_traceability.py
 flowchart LR
-    PC["Production commit<br/>main @ e2eaf23"] -->|contains| RL["Release RP-2026-12-01<br/>release/RP-2026-12-01<br/>CHG-20261201"]
+    PC["Production commit<br/>main @ e2eaf23"] -->|contains| RL["Release RP-2026-12-01<br/>RP-2026-12-01<br/>CHG-20261201"]
     RL -->|manifest approved_features| F1["Feature PAYMENT 2.3.0<br/>commit 3f6c2a9"]
     RL -->|manifest approved_features| F2["Feature CUSTOMER 1.8.0<br/>commit 9a1b2c3"]
     RL -. "rejected / auto-rejected<br/>(proven absent)" .-> F3["Feature REPORTING 1.1.0<br/>FAILED"]

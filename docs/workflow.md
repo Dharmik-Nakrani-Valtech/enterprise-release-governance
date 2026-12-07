@@ -8,7 +8,7 @@ dependencies and write hash-chained audit events to `audit/out/*.jsonl`, uploade
 | `pr-validation.yml` | every PR | branch rules, test-merge detection in PR commits, manifest, registry (append-only + SoD), unit tests | `PR Validation / branch-policy`, `/ test-merge-detection`, `/ governance-data`, `/ unit-tests` |
 | `manifest-validation.yml` | PR/push touching manifest/schema | manifest schema + semantics, cross-check with registry | `Manifest Validation / validate-manifest` |
 | `uat-validation.yml` | PR/push touching registry/schema | registry schema, conflicts, append-only history, SoD | `UAT Validation / validate-registry` |
-| `release-validation.yml` | push `release/**`, PR into `stage`/`main` | release content proof, UAT approval, manifest integrity, release-branch name | `Release Validation / validate-release` |
+| `release-validation.yml` | push `RS-*`/`RP-*`, PR into `stage`/`main` (target derived: RS → stage, RP → production) | release content proof, UAT approval, manifest integrity, release-branch name | `Release Validation / validate-release` |
 | `production-gate.yml` | PR into `main`, push to `main`, manual | branch source, full release validation, traceability; then deploy via `production` environment | `Production Gate / gate` |
 | `audit-publish.yml` | completion of any of the above | consolidates artifacts, verifies hash chains, publishes 400-day artifact; flags runs that produced no events | - |
 
@@ -31,16 +31,24 @@ Runs `validate_release.py --verify-git --base-ref origin/main --release-ref <sha
 ## production-gate
 
 ```
-gate (PR + push + dispatch)
-  ├─ branch source must be release/*            (PR only)
+gate (PR + push + dispatch)                     tooling from .governance-tools/ (PR base / main)
+  ├─ branch source must be RP-*                (PR only)
+  ├─ registry append-only + approvers           (vs. the registry at the base of the range)
   ├─ validate_release --verify-git              (range: PR base..head, or push before..after)
+  │    --require-registry-pin --approvers
   ├─ build_traceability --pre-deployment        (PR links verified online via GITHUB_TOKEN)
   └─ PRODUCTION_GATE audit decision + report
 deploy (push/dispatch only, needs gate, environment: production)
-  ├─ deploy/deploy.sh <exact SHA>               (organisation integration point)
+  ├─ checked-out SHA == gated SHA, and on main
+  ├─ re-validate against the CURRENT registry on main (expired / revoked since the gate?)
+  ├─ deploy/deploy.sh <exact SHA>               (organisation integration point, see deploy/README.md)
   ├─ build_traceability with deployment record  (complete chain or fail)
   └─ PRODUCTION_DEPLOYMENT audit event
 ```
+
+**Trusted tooling.** On pull requests the gate runs `scripts/`, `schemas/` and `requirements.txt` from the
+PR's base commit, so a PR cannot change the rules it is judged by. A change to the validators therefore
+takes effect only after it has been merged through its own reviewed PR.
 
 On push to `main`, the verified range is `before..after`. The release PR's merge commit is an assembly merge
 (parents: previous `main` and the release tip), so the proof still holds.

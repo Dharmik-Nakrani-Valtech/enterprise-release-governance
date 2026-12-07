@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - "release-data/uat-registry.json"
+      - "release-data/uat-approvers.json"
       - "schemas/uat-registry.schema.json"
       - "scripts/validate_uat_registry.py"
       - "scripts/governance_common.py"
@@ -61,6 +62,7 @@ jobs:
           args=()
           if [ -n "$BASELINE" ]; then args+=(--baseline "$BASELINE"); fi
           python scripts/validate_uat_registry.py "${args[@]}" --submitter "$SUBMITTER" \
+            --approvers release-data/uat-approvers.json \
             --audit-file "$AUDIT_DIR/uat-validation.jsonl" --audit-required \
             --output "$AUDIT_DIR/uat-validation.json"
       - uses: actions/upload-artifact@v4

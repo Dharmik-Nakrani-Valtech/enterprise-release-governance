@@ -17,26 +17,86 @@
     "rejected_features"
   ],
   "properties": {
-    "schema_version": { "type": "string", "const": "1.0" },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
     "release_id": {
       "type": "string",
-      "pattern": "^RP-[0-9]{4}-[0-9]{2}-[0-9]{2}(-[A-Z0-9]+)?$",
-      "description": "Release identifier, e.g. RP-2026-12-01"
+      "pattern": "^R[SP]-[0-9]{4}-[0-9]{2}-[0-9]{2}(-[A-Z0-9]+)?$",
+      "description": "Release identifier and branch name: RS-YYYY-MM-DD[-SUFFIX] for Stage (UAT), RP-YYYY-MM-DD[-SUFFIX] for Production"
     },
-    "title": { "type": "string", "maxLength": 200 },
-    "target_environment": { "type": "string", "enum": ["stage", "production"] },
-    "base_branch": { "type": "string", "pattern": "^[A-Za-z0-9._/-]+$" },
-    "release_branch": { "type": "string", "pattern": "^release/[A-Za-z0-9._-]+$" },
+    "title": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "target_environment": {
+      "type": "string",
+      "enum": [
+        "stage",
+        "production"
+      ]
+    },
+    "base_branch": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._/-]+$"
+    },
+    "release_branch": {
+      "type": "string",
+      "pattern": "^R[SP]-[0-9]{4}-[0-9]{2}-[0-9]{2}(-[A-Z0-9]+)?$",
+      "description": "Branch the release is assembled on; must equal release_id (RS-* -> stage, RP-* -> main)"
+    },
     "integration_branches": {
       "type": "array",
-      "description": "Shared testing branches whose own commits must never reach the release (e.g. test).",
-      "items": { "type": "string", "pattern": "^[A-Za-z0-9._/-]+$" },
+      "description": "Shared branches whose own commits (merges, direct fixes, temporary code) must never reach the release.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._/-]+$"
+      },
       "uniqueItems": true,
-      "default": ["test"]
+      "default": [
+        "test",
+        "stage"
+      ]
     },
-    "change_ticket": { "type": "string", "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$" },
-    "created_by": { "type": "string", "minLength": 2, "maxLength": 100 },
-    "created_at": { "type": "string", "minLength": 10 },
+    "integration_branch_patterns": {
+      "type": "array",
+      "description": "Glob patterns for shared branches that come and go, e.g. the Stage release branches RS-*. The release branch itself is never treated as foreign.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._/*?-]+$"
+      },
+      "uniqueItems": true,
+      "default": [
+        "RS-*"
+      ]
+    },
+    "uat_branches": {
+      "type": "array",
+      "description": "Where UAT happens (names or glob patterns). Production releases may only contain approved commits that were deployed there.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._/*?-]+$"
+      },
+      "uniqueItems": true,
+      "default": [
+        "stage",
+        "RS-*"
+      ]
+    },
+    "change_ticket": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]+-[0-9]+$"
+    },
+    "created_by": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 100
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 10
+    },
     "uat_registry_sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
@@ -44,16 +104,20 @@
     },
     "strict_merges": {
       "type": "boolean",
-      "default": false,
-      "description": "When true, assembly merges with manual conflict resolutions block the release."
+      "default": true,
+      "description": "When true (default), a merge commit on the release branch that adds or changes content beyond its parents (manual or 'evil' resolution) blocks the release. Set false only with a recorded reason."
     },
     "approved_features": {
       "type": "array",
       "minItems": 1,
       "items": {
         "oneOf": [
-          { "$ref": "#/$defs/featureId" },
-          { "$ref": "#/$defs/approvedFeature" }
+          {
+            "$ref": "#/$defs/featureId"
+          },
+          {
+            "$ref": "#/$defs/approvedFeature"
+          }
         ]
       }
     },
@@ -61,17 +125,55 @@
       "type": "array",
       "items": {
         "oneOf": [
-          { "$ref": "#/$defs/featureId" },
-          { "$ref": "#/$defs/rejectedFeature" }
+          {
+            "$ref": "#/$defs/featureId"
+          },
+          {
+            "$ref": "#/$defs/rejectedFeature"
+          }
         ]
       }
     },
-    "notes": { "type": "string", "maxLength": 4000 }
+    "notes": {
+      "type": "string",
+      "maxLength": 4000
+    }
   },
   "allOf": [
     {
-      "if": { "properties": { "target_environment": { "const": "production" } } },
-      "then": { "required": ["change_ticket"] }
+      "if": {
+        "properties": {
+          "target_environment": {
+            "const": "production"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "change_ticket"
+        ],
+        "properties": {
+          "release_id": {
+            "pattern": "^RP-"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "target_environment": {
+            "const": "stage"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "release_id": {
+            "pattern": "^RS-"
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -83,34 +185,102 @@
       "type": "string",
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"
     },
-    "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
     "approvedFeature": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "version"],
+      "required": [
+        "id",
+        "version"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/featureId" },
-        "version": { "$ref": "#/$defs/semver" },
-        "branch": { "type": "string", "pattern": "^feature/[A-Za-z0-9._/-]+$" },
-        "commit_sha": { "$ref": "#/$defs/sha" },
+        "id": {
+          "$ref": "#/$defs/featureId"
+        },
+        "version": {
+          "$ref": "#/$defs/semver"
+        },
+        "branch": {
+          "type": "string",
+          "pattern": "^(feature|bugfix|hotfix)/[A-Za-z0-9._/-]+$"
+        },
+        "commit_sha": {
+          "$ref": "#/$defs/sha"
+        },
         "pull_requests": {
           "type": "array",
-          "items": { "type": "integer", "minimum": 1 },
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
           "uniqueItems": true
         },
-        "owner": { "type": "string" }
+        "owner": {
+          "type": "string"
+        },
+        "approval": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Approval metadata copied from the UAT registry when the release is planned. The gate checks it against the registry: a mismatch blocks (APPROVAL_MISMATCH). Required for production with --require-approval-metadata.",
+          "required": [
+            "uat_entry_id",
+            "approved_by",
+            "approved_at"
+          ],
+          "properties": {
+            "uat_entry_id": {
+              "type": "string",
+              "pattern": "^UAT-[0-9]{4,}$"
+            },
+            "approved_by": {
+              "type": "string",
+              "minLength": 2
+            },
+            "approved_at": {
+              "type": "string",
+              "minLength": 10
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 3
+              },
+              "description": "Evidence URIs, for readers; the registry entry stays authoritative."
+            }
+          }
+        }
       }
     },
     "rejectedFeature": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "reason"],
+      "required": [
+        "id",
+        "reason"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/featureId" },
-        "version": { "$ref": "#/$defs/semver" },
-        "branch": { "type": "string", "pattern": "^feature/[A-Za-z0-9._/-]+$" },
-        "commit_sha": { "$ref": "#/$defs/sha" },
-        "reason": { "type": "string", "minLength": 3, "maxLength": 1000 }
+        "id": {
+          "$ref": "#/$defs/featureId"
+        },
+        "version": {
+          "$ref": "#/$defs/semver"
+        },
+        "branch": {
+          "type": "string",
+          "pattern": "^(feature|bugfix|hotfix)/[A-Za-z0-9._/-]+$"
+        },
+        "commit_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 1000
+        }
       }
     }
   }
