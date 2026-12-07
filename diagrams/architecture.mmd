@@ -1,38 +1,45 @@
 %% Enterprise Release Governance - target architecture
+%% Hooks are developer safety controls; production governance runs centrally from a fresh clone.
 flowchart LR
-    subgraph DEV["Developer workstation (untrusted, optional controls)"]
-        D1[Developer clone]
-        H1[".githooks/pre-push<br/>.githooks/post-merge<br/><i>convenience only</i>"]
+    subgraph DEV["Developer / release manager clone (untrusted, advisory)"]
+        D1[Clone A / Clone B / RM clone]
+        H1[".githooks/pre-push · post-merge<br/>_hook_audit.sh · hooks.lock.json<br/><i>developer safety only</i>"]
+        HC["check_hooks.py<br/>health · registration · self-test"]
+        CS["check_clone_state.py<br/>stale refs · local-only data · tampering"]
         D1 -. optional .-> H1
+        D1 -. optional .-> HC
+        D1 -. optional .-> CS
     end
 
     subgraph GHE["GitHub Enterprise (authoritative)"]
-        BP["Branch protection / rulesets<br/>main · stage · test · RS-* · RP-* · feature/*"]
-        CO["CODEOWNERS<br/>release-managers · uat-leads · security"]
+        BP["Rulesets: no force push / deletion, merge commits only<br/>main · stage · test · RS-* · RP-*"]
+        CO["CODEOWNERS<br/>release-managers · uat-leads · security · platform"]
         subgraph DATA["Governance data (versioned, reviewed)"]
-            MAN[release-manifest.yaml]
-            REG["uat-registry.json<br/>(append-only, pinned)"]
-            APR["uat-approvers.json<br/>(allow-list, Security)"]
+            MAN["release-manifest.yaml<br/>release id · approved/rejected · approval metadata"]
+            REG["uat-registry.json<br/>append-only · commit-bound · pinned"]
+            APR["uat-approvers.json<br/>allow-list, Security"]
             SCH[JSON Schemas]
         end
-        subgraph CI["GitHub Actions - central validation"]
-            PRV[pr-validation]
+        subgraph CI["GitHub Actions - central validation (required checks)"]
+            PRV["pr-validation<br/>branch flows · reverse merges · hook lock"]
             MV[manifest-validation]
             UV[uat-validation]
             RV[release-validation]
-            PG[production-gate]
+            PG["production-gate<br/>proof · certificate · traceability · deploy"]
+            GR["governance-record<br/>manual decisions, central"]
             AP[audit-publish]
         end
-        ENV["Environment: production<br/>required reviewers"]
+        ENV["Environments: production · governance-records<br/>required reviewers"]
     end
 
-    subgraph ENGINE["Validation engine (scripts/)"]
+    subgraph ENGINE["Validation engine (scripts/, read-only GitRepo)"]
         VM[validate_manifest.py]
         VU[validate_uat_registry.py]
         VR[validate_release.py]
-        VC["verify_release_contents.py<br/>set-proof algorithm"]
-        DT[detect_test_merge.py]
-        TR[build_traceability.py]
+        VC["verify_release_contents.py<br/>commit-set proof, rules 1-10<br/>per-commit certificate"]
+        VCC["verify_release_certificate.py<br/>independent re-check"]
+        DT["detect_test_merge.py<br/>+ reverse_merge.py incidents"]
+        TR["build_traceability.py<br/>every production commit"]
         FR["check_feature_records.py<br/>records vs. Stage"]
         AR[create_audit_report.py]
     end
@@ -48,11 +55,13 @@ flowchart LR
     MV --> VM & VR
     UV --> VU
     RV --> VR
-    PG --> VR & TR
+    PG --> VR & VCC & TR
     VR --> VM & VU & VC
     MAN & REG & APR & SCH --> ENGINE
     TOOLS[".governance-tools<br/>trusted copy from PR base<br/>(scripts, schemas, approvers)"] -. executes .-> PG & RV
     FR -. readiness .-> MAN
     REG -. evidence links .-> UAT
     PG -- gate passed --> ENV -- "re-verify + SHA identity" --> PROD
-    PRV & MV & UV & RV & PG -- audit JSONL --> AP --> AR --> AUD
+    GR --> ENV
+    PRV & MV & UV & RV & PG & GR -- audit JSONL --> AP --> AR --> AUD
+    HC -. "local records, never evidence" .-> H1

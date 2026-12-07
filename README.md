@@ -44,7 +44,7 @@ that closes them.
 | `deploy/` | Deployment integration contract (`deploy.sh` is provided by the organisation) |
 | `demo/` | `setup_demo.py` builds a throw-away demo (app + separate governance repo); `run_acceptance.py` records acceptance results |
 | `tests/` | 78 tests, including real-git scenario tests A–D, multi-team, two-repository, repeat/interrupt |
-| `docs/` | Architecture, workflows, branch protection, runbook, release process, security, failures |
+| `docs/` | Architecture, workflows, branch protection, runbook, release process, security, failures; start with the [final proposal](docs/final-proposal.md) and the [deliverables index](docs/deliverables.md) |
 | `diagrams/` | Mermaid: architecture, release flow, traceability, deployment flow |
 
 ## 1. Implementation steps
@@ -179,8 +179,9 @@ Detection:
 [ERROR] TEST_ONLY_COMMITS: 1 commit(s) made directly on 'test' (temporary test code) are in the branch
 {"blocking": true, "findings": 3}                          exit code 1
 ```
-Report samples: [audit/sample-audit-report.json](audit/sample-audit-report.json),
-[audit/sample-traceability-report.json](audit/sample-traceability-report.json).
+Real reports, never hand-written samples: run `python demo/setup_demo.py` and the validation commands below with
+`--output` / `--report-dir`, or download a CI run's audit artifact (`gh run download <run-id>`). Formats:
+[docs/audit-framework.md](docs/audit-framework.md), [docs/traceability-model.md](docs/traceability-model.md).
 
 ## 6. Validation commands (quick reference)
 

@@ -1,0 +1,28 @@
+%% Release integrity verification (docs/release-integrity-verification.md)
+%% Production Release = Approved Feature Versions - Rejected Features - Foreign Test Artifacts
+flowchart TD
+    REG["UAT registry<br/>approved SHAs · rejected/failed/pending SHAs"] --> A["A = rev-list(approved SHAs) - base"]
+    REG --> F["F = rev-list(rejected tips) - base - approved<br/>+ contamination of approved features"]
+    SH["Shared branches test · stage · RS-*"] --> T["T = merges on first-parent chain<br/>+ direct commits of no known feature"]
+    SH --> O["Owners named by merges into test<br/>(rule 10)"]
+    A --> AL["Allowed = A - F - T"]
+    F --> AL
+    T --> AL
+    REL["Release branch RS-* / RP-*"] --> R["R = rev-list(release) - base"]
+    R --> CLS{"classify every commit of R"}
+    AL --> CLS
+    CLS -->|in Allowed| OK1[APPROVED + feature]
+    CLS -->|merge of allowed parents, no own content| OK2[ASSEMBLY_MERGE]
+    CLS -->|governance data only| OK3[GOVERNANCE]
+    CLS -->|in F| BAD1[REJECTED]
+    CLS -->|in T| BAD2[TEST_ARTIFACT]
+    CLS -->|anything else| BAD3[UNATTRIBUTED]
+    O --> PID["patch-id checks:<br/>cherry-picks of F / T, copies of foreign owners"]
+    PID --> FLAG[flags on entries]
+    OK1 & OK2 & OK3 & BAD1 & BAD2 & BAD3 & FLAG --> CERT["Certificate<br/>entries · release_digest · certificate_digest · holds"]
+    CERT --> IND["verify_release_certificate.py<br/>git only: coverage · claims · exclusion · freshness"]
+    IND -->|verified| GATE[Gate passes]
+    IND -->|any CERT_* error| STOP[Gate blocked]
+
+    classDef bad fill:#fde2e2,stroke:#c0392b,color:#7b241c
+    class BAD1,BAD2,BAD3,STOP bad

@@ -34,8 +34,12 @@ commits, the GitHub audit log of the push is the authenticated record.
 
 **Case 1 - not pushed yet (local only):**
 ```bash
-git branch backup/feature-payment-$(date +%Y%m%d%H%M%S)
-git reset --keep ORIG_HEAD     # refuses if it would discard uncommitted work (unlike --hard)
+git branch backup/feature-payment-$(date +%Y%m%d%H%M%S)     # every commit stays reachable
+MERGE=<merge sha from the hook / PR check message>
+git log -1 --format='%H %P %s' "$MERGE"                      # confirm: the test merge, two parents
+git reset --keep "$MERGE^1"    # exactly before the merge; refuses to discard uncommitted work (unlike --hard)
+# own commits made after the merge: git cherry-pick <sha> ... from the backup branch
+# (not ORIG_HEAD: every pull, rebase or reset moves it, so it may no longer point before the merge)
 ```
 
 **Case 2 - already pushed.** Do **not** force-push a shared branch, and do **not** rely on `git revert -m 1`
@@ -100,14 +104,18 @@ gh workflow run governance-record.yml --ref main -f action=RECOVERY_COMPLETED -f
   -f details='{"incident":"<merge sha>","cleanup":"REVERTED_WITH_CONFLICT","rebuilt":"<new sha>"}'
 ```
 
-## RB-05 `CHERRY_PICKED_FORBIDDEN_CHANGE`
-A release commit has the same patch-id as a rejected/test-only commit. Remove the feature version containing it
-from the release (rebuild per RB-03), investigate with the feature owner, and request re-UAT of a version that
-does not contain the change.
+## RB-05 `CHERRY_PICKED_FORBIDDEN_CHANGE` / `FOREIGN_CHANGE_COPIED`
+A release commit has the same patch-id as a rejected/test-only commit (`CHERRY_PICKED_FORBIDDEN_CHANGE`), or is a copy
+of another team's commit that reached `test` (`FOREIGN_CHANGE_COPIED`: usually a feature that merged `test` and was then
+rebased; the report's `foreign_copies[].owner_branch` names the team). Remove the feature version containing it from the
+release (rebuild per RB-03), investigate with the feature owner, and request re-UAT of a version that does not contain
+the change. For a rebased feature: rebuild from its last commit **before** the test merge
+(`git switch -c feature/<x>-clean <last-clean-sha>`, cherry-pick only the team's own commits), never rebase over `test`.
 
 ## RB-06 Invalid / corrupt manifest or registry
 - `LOAD:` errors (exit 2): file corrupt or duplicated keys. Restore from the last good revision through a PR:
   ```bash
+  git stash push -m "local uat-registry.json before restore" -- release-data/uat-registry.json  # recoverable copy
   git restore --source=origin/main -- release-data/uat-registry.json   # working tree only, reviewable
   ```
 - `HISTORY:` errors: an existing registry entry was edited/deleted. Restore the original entry and append a new
@@ -124,6 +132,7 @@ git config core.hooksPath .githooks                # HOOKS_NOT_INSTALLED / HOOKS
 git config --global --unset core.hooksPath         # only if the report says it is set in ~/.gitconfig
 chmod +x .githooks/pre-push .githooks/post-merge   # HOOK_NOT_EXECUTABLE (not needed on Windows Git Bash)
 git diff origin/main -- .githooks/                 # HOOK_MODIFIED / HOOK_CORRUPTED: inspect, then restore:
+git stash push -m "local hooks before restore" -- .githooks/   # keep local edits recoverable (git stash list)
 git restore --source=origin/main -- .githooks/
 git merge origin/main                              # HOOK_OUTDATED: brings the current hook version
 ```
@@ -191,6 +200,47 @@ shasum -a 256 release-data/uat-registry.json        # Windows: certutil -hashfil
 Security Engineering edits `release-data/uat-approvers.json` by PR (CODEOWNERS). Leavers: set
 `"active": false` (their past decisions remain valid). To withdraw a past decision, the current UAT lead
 appends a `REVOKED` entry. Never delete approvers that appear in the registry.
+
+## RB-14 Release certificate check failed (`CERT_*`, `verify_release_certificate.py`)
+The independent re-check of the release proof failed. Never edit a certificate or report to make it pass.
+| Code | Meaning | Action |
+|---|---|---|
+| `CERT_NOT_PROVEN`, `CERT_VIOLATION` | the release proof itself failed | fix the release first: the matching RB for the proof error (RB-03/04/05) |
+| `CERT_STALE` | the release branch moved after the gate | let the gate run again on the new head; never deploy the old certificate |
+| `CERT_TAMPERED`, `CERT_COVERAGE`, `CERT_DIGEST`, `CERT_*_CLAIM` | the certificate does not match git | treat as a security event: keep the artifact, report to Security Engineering, re-run the gate from a fresh run |
+| `CERT_UNKNOWN_COMMIT`, `CERT_SHALLOW` | the clone lacks history | RB-10, then re-run |
+```bash
+gh run download <run-id> -n audit-production-gate-<run-id>-<attempt>      # the gate's report
+python scripts/verify_release_certificate.py --repo . --certificate production-gate-validation.json \
+    --expect-release-ref origin/RP-2026-12-01
+```
+
+## RB-15 Production commit not traceable (`UNTRACEABLE_COMMITS`, `TRACEABILITY:`)
+`traceability.md` lists every production commit with its class; `UNTRACEABLE` rows have no feature, PR, UAT approval
+or approver.
+- Direct commit on the release branch: remove it (rebuild per RB-03); a real fix becomes a feature with its own UAT.
+- `authorised_approver` missing: the approver is not allow-listed for the feature: RB-13, then a new registry entry.
+- `uat_approval_matching_manifest`: the manifest `approval.uat_entry_id` names another entry: correct the manifest.
+- `pull_request` missing: add the PR numbers to the manifest or registry entry.
+- Release reached `main` by squash or rebase: not allowed (merge commits only). Revert on `main` through a PR and
+  release again as a merge commit.
+```bash
+python scripts/build_traceability.py --repo . --production-ref <sha> --base-ref <main before the release> \
+    --approvers release-data/uat-approvers.json --commit <sha>      # one commit's chain, exit 0 when complete
+```
+
+## RB-16 Clone inconsistent or tampered (`check_clone_state.py`)
+Run before trusting any local result; CI is unaffected (fresh clones).
+| Code | Action |
+|---|---|
+| `STALE_REF`, `REF_NOT_FETCHED`, `PRUNABLE_REF` | `git fetch --prune origin` |
+| `LOCAL_GOVERNANCE_DATA` | commit and push through a PR, or `git stash push -m "local <file>" -- <file>` then `git restore --source origin/main -- <file>` |
+| `LOCAL_AUDIT_EVENT`, `LOCAL_AUDIT_DRAFT` | record each event with the Governance Record workflow, then archive the local file |
+| `LOCAL_ONLY_BRANCH`, `LOCAL_BRANCH_DIVERGES` | push through a PR, or rename: `git branch -m <b> wip/<b>` |
+| `LOCAL_HISTORY_OVERRIDE` | `git replace -l`, `cat .git/info/grafts`: find out who created them and why (possible tampering, inform Security Engineering), then `git replace -d <sha>` / move `.git/info/grafts` aside |
+| `ORIGIN_UNEXPECTED` | `git remote set-url origin <central URL>`; check why it was changed |
+| `ALTERNATE_OBJECTS` | `git repack -a -d`, then remove `objects/info/alternates` |
+| `CLONE_SHALLOW`, `NO_ORIGIN`, `REMOTE_UNREACHABLE` | RB-10; fix network or credentials |
 
 ## Scenario walkthroughs (command-level)
 

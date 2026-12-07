@@ -66,8 +66,9 @@ So the equation, as it is enforced, is:
 | 7 | no approved feature contains a shared-branch merge or squash, recognised by its message (this still works after test was reset) | `TEST_MERGE_IN_APPROVED` |
 | 8 | production only: every approved SHA was deployed to Stage (merged into RS-* or stage) | `UNTESTED_APPROVAL` |
 | 9 | no assembly merge adds content beyond its parents | `MANUAL_MERGE_RESOLUTION` |
+| 10 | no release commit is a copy (rebase or cherry-pick, same patch-id) of a commit that a merge into a shared branch attributes to a branch not approved for this release | `FOREIGN_CHANGE_COPIED` |
 
-If 1 to 9 hold, then R == Allowed ∪ M ∪ G, which means **Production = Approved − Rejected − Foreign Test
+If 1 to 10 hold, then R == Allowed ∪ M ∪ G, which means **Production = Approved − Rejected − Foreign Test
 Artifacts**. The engine checks this equality directly as well: `proof.holds`, together with
 `release_digest == expected_digest`.
 
@@ -102,7 +103,7 @@ Entry classes:
 - Violations: `REJECTED` (with the feature), `TEST_ARTIFACT`, `UNATTRIBUTED`.
 - Flags: `CHERRY_PICK_OF:<sha>` and `MANUAL_MERGE_RESOLUTION`.
 
-A blocked release still gets a certificate. It names each foreign commit and its class, so the release
+Copies found by rule 10 also carry `CHERRY_PICK_OF:<sha>`. A blocked release still gets a certificate. It names each foreign commit and its class, so the release
 manager knows exactly what to remove.
 
 ### 1.5 Independent re-check

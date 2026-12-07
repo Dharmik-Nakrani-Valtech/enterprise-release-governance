@@ -273,6 +273,8 @@ def test_no_workflow_depends_on_hooks():
     offending = []
     for wf in (ROOT / ".github" / "workflows").glob("*.yml"):
         text = wf.read_text(encoding="utf-8")
+        # The only allowed use: verify the COMMITTED hook files against the committed lock (no hooks installed).
+        text = text.replace("python scripts/check_hooks.py --verify-lock --no-audit", "")
         for marker in (".githooks", "hook-audit", "release-governance/audit", "--hook ", "check_hooks.py"):
             if marker in text:
                 offending.append(f"{wf.name}: {marker}")

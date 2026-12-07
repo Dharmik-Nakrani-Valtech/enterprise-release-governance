@@ -37,6 +37,8 @@ V = "test_reverse_merge.py::"
 I = "test_release_integrity.py::"
 T = "test_traceability.py::"
 MC = "test_multi_clone.py::"
+FM = "test_failure_modes.py::"
+SH = "test_security_hardening.py::"
 
 CRITERIA: list[dict] = [
     {"id": "A1", "title": "UAT-approved code is preserved and every approved feature reaches the release",
@@ -205,6 +207,29 @@ CRITERIA: list[dict] = [
          "test_local_manual_audit_event_is_refused_or_marked_as_draft",
          "test_manual_event_that_exists_only_locally_is_an_error", "test_ci_records_manual_events_normally",
          "test_governance_record_workflow_is_central_and_published")]},
+    {"id": "A18", "title": "Failure modes: force push (feature, stage, lost commit), rebase (copies of other teams' "
+                           "commits even after their branch was deleted, without flagging an owner's own rebase), "
+                           "and missing manifest or registry all fail closed",
+     "tests": [FM + n for n in (
+         "test_owner_rebasing_their_own_feature_is_not_blocked",
+         "test_rebased_feature_without_new_uat_is_not_the_approved_version",
+         "test_force_pushed_feature_keeps_the_approved_commit_releasable",
+         "test_force_pushed_stage_removes_uat_evidence_and_blocks",
+         "test_approved_commit_lost_to_a_force_push_fails_closed")],
+     "prefix_tests": [FM + "test_rebase_that_copies_another_teams_commits_is_blocked",
+                      FM + "test_missing_governance_data_fails_closed_at_the_cli"]},
+    {"id": "A19", "title": "Security: the tools judge the real history despite replace refs, grafts and redirecting "
+                           "environment; tampering, an unexpected origin and borrowed objects are reported without "
+                           "leaking credentials; the git wrapper refuses every writing command; no unsafe command "
+                           "(reset --hard, clean -f, force push, reset to ORIG_HEAD, checkout --, branch -D) is recommended",
+     "tests": [SH + n for n in (
+         "test_redirecting_environment_variables_are_ignored",
+         "test_clone_check_reports_an_unexpected_origin_without_leaking_credentials",
+         "test_clone_check_warns_about_borrowed_objects", "test_no_unsafe_command_is_recommended",
+         "test_every_force_push_advice_uses_a_lease")],
+     "prefix_tests": [SH + "test_history_override_does_not_change_the_verdict",
+                      SH + "test_git_wrapper_refuses_every_writing_command",
+                      SH + "test_clone_check_reports_history_override"]},
     {"id": "G1", "title": "KNOWN GAP: Test content imported with an edited squash message, or by a custom-message "
                           "merge followed by a reset of test, is not detected",
      "known_gap": [C + "test_attack_a_squash_of_test_with_edited_message_is_blocked",

@@ -1,17 +1,32 @@
-%% Traceability chain produced by scripts/build_traceability.py
+%% Traceability model - scripts/build_traceability.py (docs/traceability-model.md)
+%% Every commit the release adds to production gets a class and a chain; UNTRACEABLE blocks.
 flowchart LR
-    PC["Production commit<br/>main @ e2eaf23"] -->|contains| RL["Release RP-2026-12-01<br/>RP-2026-12-01<br/>CHG-20261201"]
-    RL -->|manifest approved_features| F1["Feature PAYMENT 2.3.0<br/>commit 3f6c2a9"]
-    RL -->|manifest approved_features| F2["Feature CUSTOMER 1.8.0<br/>commit 9a1b2c3"]
-    RL -. "rejected / auto-rejected<br/>(proven absent)" .-> F3["Feature REPORTING 1.1.0<br/>FAILED"]
-    F1 --> PR1["PR #101, #108<br/>merged, contains commit"]
-    F2 --> PR2["PR #102"]
-    PR1 --> U1["UAT-0003 PASSED<br/>2026-11-20T15:45Z<br/>evidence: report + sign-off"]
-    PR2 --> U2["UAT-0004 PASSED<br/>2026-11-21T11:20Z"]
-    U1 --> A1["Approver<br/>uat.lead.payments"]
-    U2 --> A2["Approver<br/>uat.lead.customer"]
-    A1 --> DEP["Deployment<br/>production · run 884213<br/>deployed_by release.manager"]
-    A2 --> DEP
+    subgraph COMMITS["rev-list(production) - base"]
+        C1["P1, P2<br/>class FEATURE"]
+        C2["C1<br/>class FEATURE"]
+        C3["Release merges<br/>class RELEASE_MERGE"]
+        C4["Manifest-only commit<br/>class GOVERNANCE"]
+        C5["Direct fix / test content<br/>class UNTRACEABLE"]
+    end
+    RL["Release RP-2026-12-01<br/>change ticket · created_by<br/>tip contained in production"]
+    F1["Feature PAYMENT 2.3.0<br/>approved commit, in production"]
+    F2["Feature CUSTOMER 1.8.0"]
+    PR1["PR #101<br/>online: merged, contains commit"]
+    PR2["PR #102"]
+    U1["UAT-0003 PASSED<br/>= manifest approval.uat_entry_id<br/>evidence"]
+    U2["UAT-0004 PASSED"]
+    A1["Approver uat.lead.payments<br/>authorised for PAYMENT"]
+    A2["Approver uat.lead.customer<br/>authorised for CUSTOMER"]
+    DEP["Deployment<br/>production · run id · deployed_by"]
+    BLOCK["Gate blocked<br/>UNTRACEABLE_COMMITS"]
+
+    C1 --> RL
+    C2 --> RL
+    C3 --> RL
+    C4 --> RL
+    C1 --> F1 --> PR1 --> U1 --> A1 --> DEP
+    C2 --> F2 --> PR2 --> U2 --> A2 --> DEP
+    C5 --> BLOCK
 
     classDef bad fill:#fde2e2,stroke:#c0392b,color:#7b241c
-    class F3 bad
+    class C5,BLOCK bad

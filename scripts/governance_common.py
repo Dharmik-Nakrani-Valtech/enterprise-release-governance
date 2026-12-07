@@ -281,7 +281,7 @@ def write_step_summary(markdown: str) -> None:
 # events carry this, so whoever sees the block also sees the documented recovery.
 RECOVERY_RUNBOOK: dict[str, tuple[str, str]] = {
     "FORBIDDEN_BRANCH_FLOW": ("RB-01", "close the PR; shared branches are never merged into feature or release branches"),
-    "TEST_MERGE_DETECTED": ("RB-02", "not pushed: reset --keep ORIG_HEAD; pushed: rebuild from the last approved commit"),
+    "TEST_MERGE_DETECTED": ("RB-02", "not pushed: backup branch, then reset --keep <merge-sha>^1; pushed: rebuild from the last approved commit"),
     "TEST_ARTIFACTS_PRESENT": ("RB-02", "rebuild the branch from the last approved commit"),
     "TEST_ONLY_COMMITS": ("RB-02", "rebuild the branch from the last approved commit"),
     "TEST_SQUASH_DETECTED": ("RB-02", "rebuild the branch from the last approved commit"),
@@ -294,6 +294,10 @@ RECOVERY_RUNBOOK: dict[str, tuple[str, str]] = {
     "TEST_MERGE_IN_APPROVED": ("RB-04", "revoke the approval, rebuild the feature from its last clean commit, re-run UAT"),
     "CHERRY_PICKED_FORBIDDEN_CHANGE": ("RB-05", "drop the copied commit and rebuild"),
     "FOREIGN_CHANGE_COPIED": ("RB-05", "rebuild the feature from its last clean commit (no test merge, no rebase over it) and re-run UAT"),
+    "UNTRACEABLE_COMMITS": ("RB-15", "remove the commit or give it a feature, PR, UAT approval and authorised approver"),
+    "TRACEABILITY": ("RB-15", "complete the missing link named in the traceability report"),
+    "CERT_STALE": ("RB-14", "let the gate run again on the new release head"),
+    "CERT_TAMPERED": ("RB-14", "security event: keep the artifact, re-run the gate from a fresh run"),
     "UNTESTED_APPROVAL": ("RB-11", "deploy the approved commit to Stage via an RS branch and re-run UAT"),
 }
 
@@ -308,6 +312,21 @@ def recovery_for(messages: Sequence[str]) -> list[dict[str, str]]:
             seen[code] = {"code": code, "runbook": runbook, "action": action,
                           "see": f"docs/operations-runbook.md#{runbook.lower()}"}
     return list(seen.values())
+
+
+# Environment variables that redirect what git reads (repository, objects, refs, history, diff programs).
+UNSAFE_GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_NAMESPACE",
+                  "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS",
+                  "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_NO_REPLACE_OBJECTS", "GIT_GRAFT_FILE")
+
+
+def safe_git_env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items()
+           if k not in UNSAFE_GIT_ENV and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    env["GIT_GRAFT_FILE"] = os.devnull
+    return env
 
 
 class GitRepo:
@@ -351,10 +370,16 @@ class GitRepo:
                 raise GovernanceError(f"refusing git config without a read-only form: {list(args)}")
         elif not args or args[0] not in self.READ_ONLY_COMMANDS:
             raise GovernanceError(f"refusing non read-only git command: {args[:1]}")
-        cmd = ["git", "-C", str(self.path), "-c", "core.quotepath=off", "-c", "log.showSignature=false", *args]
+        # Task 9 - local metadata tampering: the history the tools judge must be the real object graph.
+        #   --no-replace-objects   ignore refs/replace/* (git replace can hide a test merge)
+        #   GIT_GRAFT_FILE         ignore .git/info/grafts (same effect, older mechanism)
+        #   core.fsmonitor=false   never run a repository-configured program
+        #   scrubbed GIT_* env     no redirection of the repository, objects, refs or shallow file
+        cmd = ["git", "--no-replace-objects", "-C", str(self.path), "-c", "core.quotepath=off",
+               "-c", "log.showSignature=false", "-c", "core.fsmonitor=false", *args]
         try:
             proc = subprocess.run(cmd, input=input_text, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", check=False)
+                                  encoding="utf-8", errors="replace", check=False, env=safe_git_env())
         except FileNotFoundError as exc:
             raise GovernanceError("git executable not found on PATH") from exc
         if check and proc.returncode != 0:

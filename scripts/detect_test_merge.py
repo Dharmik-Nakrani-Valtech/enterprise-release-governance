@@ -264,8 +264,11 @@ def _emit(findings: list[Finding], audit: AuditLogger, context: dict[str, Any], 
 
 RECOVERY_TEXT = """
   Recovery (safe, no history rewrite of shared branches):
-    NOT pushed yet :  git branch backup/{branch}-$(date +%Y%m%d%H%M%S)
-                      git reset --keep ORIG_HEAD      # refuses to discard local work, unlike --hard
+    NOT pushed yet :  git branch backup/{branch}-$(date +%Y%m%d%H%M%S)   # keeps every commit reachable
+                      git log -1 --format='%H %s' <merge-sha>           # the merge listed above: confirm it
+                      git reset --keep <merge-sha>^1  # its first parent = your branch before the merge;
+                                                      # --keep refuses to discard local work, unlike --hard
+                      git cherry-pick <your commits after the merge>    # from the backup branch, if any
     ALREADY pushed :  do NOT force-push. Rebuild the branch from the last approved commit:
                       git switch -c {branch}-clean <last-clean-sha>
                       git cherry-pick <your own commits after that sha>

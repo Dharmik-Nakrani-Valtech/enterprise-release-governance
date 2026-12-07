@@ -246,6 +246,8 @@ def build_origin(root: Path, s: dict[str, str]) -> None:
     app.git("remote", "add", "origin", str(origin))
     branches = [b for b in app.git("for-each-ref", "--format=%(refname:short)", "refs/heads/").splitlines()
                 if b != "feature/payment"]
+    # --no-verify only here: seeding a throw-away local bare repository with a history that CONTAINS the accident
+    # the hooks are meant to stop. Never a pattern for real repositories (docs/security-review.md §5).
     app.git("push", "-q", "--no-verify", "origin", *branches)
     # The developer pushed feature/payment when it passed UAT; the accidental merge is still local.
     app.git("push", "-q", "--no-verify", "origin", f"{s['P2']}:refs/heads/feature/payment")

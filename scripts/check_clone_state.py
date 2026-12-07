@@ -17,10 +17,15 @@ Findings (ERROR = this clone may reach a different verdict than CI; fix before r
     PRUNABLE_REF           ERROR    origin/<branch> here was deleted on the server (git fetch --prune)
     LOCAL_GOVERNANCE_DATA  ERROR    a governance data file in the working tree matches neither origin/main nor the
                                     pushed current branch: uncommitted or unpushed manifest/registry/approver change
+    ORIGIN_UNEXPECTED      ERROR    `origin` is not the expected central repository (--expected-origin / env
+                                    RELEASE_GOVERNANCE_ORIGIN): every other check would compare with the wrong server
+    LOCAL_HISTORY_OVERRIDE ERROR    refs/replace/* or .git/info/grafts rewrite the history a plain `git log` shows (the
+                                    governance tools ignore them; people reviewing history would not)
     LOCAL_AUDIT_EVENT      ERROR    a manual governance event (recovery, rebuild ...) exists only in a local file:
                                     record it with the Governance Record workflow
     LOCAL_ONLY_BRANCH      WARNING  a local test/stage/RS-*/RP-* branch was never pushed - ignored by every tool
     LOCAL_BRANCH_DIVERGES  WARNING  a local test/stage/RS-*/RP-*/main branch differs from origin - ignored
+    ALTERNATE_OBJECTS      WARNING  objects/info/alternates borrows objects from another repository
     LOCAL_AUDIT_DRAFT      WARNING  a local draft event (--local-draft) - not evidence until recorded centrally
     FRESHNESS_UNVERIFIED   WARNING  --offline: server not contacted
     LOCAL_HOOK_AUDIT       INFO     developer-safety hook records in .git/ (local by design, never evidence)
@@ -34,6 +39,8 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import os
+import re
 import hashlib
 import json
 import sys
@@ -63,6 +70,16 @@ class Finding:
     level: str
     message: str
     remedy: str = ""
+
+
+def mask_url(url: str) -> str:
+    """Never print credentials embedded in a remote URL (https://user:token@host/...)."""
+    return re.sub(r"//[^/@\s]+@", "//***@", url)
+
+
+def _normalise_url(url: str) -> str:
+    url = re.sub(r"//[^/@\s]+@", "//", url.strip()).rstrip("/")
+    return url[:-4] if url.endswith(".git") else url
 
 
 def _governed(branch: str, patterns=GOVERNED_BRANCHES) -> bool:
@@ -95,7 +112,7 @@ def _digest(refs: dict[str, str]) -> str:
     return sha256_text("\n".join(f"{b} {s}" for b, s in sorted(refs.items()) if _governed(b)))
 
 
-def check_clone_state(repo: GitRepo, *, offline: bool = False) -> dict[str, Any]:
+def check_clone_state(repo: GitRepo, *, offline: bool = False, expected_origin: str | None = None) -> dict[str, Any]:
     findings: list[Finding] = []
     worktree = Path(repo._run(["rev-parse", "--show-toplevel"]).stdout.strip())
     report: dict[str, Any] = {"report_type": "clone-state", "generated_at": iso(utc_now()), "repo": str(worktree)}
@@ -103,6 +120,25 @@ def check_clone_state(repo: GitRepo, *, offline: bool = False) -> dict[str, Any]
     if not repo.central_refs:
         findings.append(Finding("NO_ORIGIN", ERROR, "no 'origin' remote - nothing central to compare with",
                                 "git remote add origin <central repository URL> && git fetch --prune origin"))
+    origin_url = repo._run(["config", "--get", "remote.origin.url"], check=False).stdout.strip()
+    report["origin_url"] = mask_url(origin_url) if origin_url else None
+    expected_origin = expected_origin or os.environ.get("RELEASE_GOVERNANCE_ORIGIN")
+    if origin_url and expected_origin and _normalise_url(origin_url) != _normalise_url(expected_origin):
+        findings.append(Finding("ORIGIN_UNEXPECTED", ERROR, f"origin is {mask_url(origin_url)}, expected "
+                                f"{mask_url(expected_origin)}", "git remote set-url origin <the central repository URL>"))
+    git_dir = repo.git_dir()
+    replace_refs = repo.refs(["refs/replace/"])
+    grafts = git_dir / "info" / "grafts"
+    if replace_refs or (grafts.is_file() and grafts.read_text(encoding="utf-8", errors="replace").strip()):
+        findings.append(Finding("LOCAL_HISTORY_OVERRIDE", ERROR,
+                                f"{len(replace_refs)} replace ref(s)" + (" and .git/info/grafts" if grafts.is_file() else "")
+                                + " change what git log shows in this clone (the governance tools ignore them)",
+                                "inspect with git replace -l and cat .git/info/grafts; remove after review: "
+                                "git replace -d <sha> / move .git/info/grafts aside"))
+    if (git_dir / "objects" / "info" / "alternates").is_file():
+        findings.append(Finding("ALTERNATE_OBJECTS", WARNING, "objects/info/alternates borrows objects from another "
+                                "repository; a commit may exist here only through it",
+                                "git repack -a -d, then remove objects/info/alternates (after a backup)"))
     if repo.is_shallow():
         findings.append(Finding("CLONE_SHALLOW", ERROR, "shallow clone - history-based proofs need full history",
                                 "git fetch --unshallow origin"))
@@ -162,7 +198,8 @@ def check_clone_state(repo: GitRepo, *, offline: bool = False) -> dict[str, Any]
         if repo.central_refs and not matches:
             findings.append(Finding("LOCAL_GOVERNANCE_DATA", ERROR, f"{rel} in this working tree matches neither "
                                     f"{' nor '.join(central)}: a local-only (uncommitted or unpushed) change",
-                                    "commit and push it through a pull request, or restore it: "
+                                    "commit and push it through a pull request, or keep a recoverable copy and restore: "
+                                    f"git stash push -m 'local {rel}' -- {rel} && "
                                     f"git restore --source origin/{CENTRAL_BRANCH} -- {rel}"))
     report["governance_data"] = data
 
@@ -191,7 +228,7 @@ def check_clone_state(repo: GitRepo, *, offline: bool = False) -> dict[str, Any]
     if drafts:
         findings.append(Finding("LOCAL_AUDIT_DRAFT", WARNING, f"{drafts} local draft event(s) - not evidence",
                                 "record them with the Governance Record workflow"))
-    hook_audit = repo.git_dir() / "release-governance"
+    hook_audit = git_dir / "release-governance"
     if hook_audit.is_dir() and any(hook_audit.glob("*.jsonl")):
         findings.append(Finding("LOCAL_HOOK_AUDIT", INFO, "developer-safety hook records in .git/release-governance/ "
                                 "(local by design; CI records the authoritative events)"))
@@ -207,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", default=".")
     parser.add_argument("--offline", action="store_true", help="do not contact the server (freshness not verified)")
+    parser.add_argument("--expected-origin", help="URL of the central repository (or RELEASE_GOVERNANCE_ORIGIN)")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
@@ -215,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
         annotate("error", f"{args.repo} is not a git repository")
         return EXIT_USAGE_OR_INFRA
     try:
-        report = check_clone_state(repo, offline=args.offline)
+        report = check_clone_state(repo, offline=args.offline, expected_origin=args.expected_origin)
     except (GovernanceError, OSError) as exc:
         annotate("error", f"clone state check could not run: {exc}")
         return EXIT_USAGE_OR_INFRA

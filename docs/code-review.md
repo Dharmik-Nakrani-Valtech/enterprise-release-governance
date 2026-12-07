@@ -466,3 +466,29 @@ Inventory, design and clone check: [multi-repository-support.md](multi-repositor
 | Hook audit and `core.hooksPath` local | KEEP | Developer safety by design; authoritative events are central |
 | Tests | ADD | `tests/test_multi_clone.py` (12): four clones with real local noise, same verdict; each local-only data class |
 
+## Task 8 - Failure Mode Analysis (implemented)
+
+Analysis (Failure / Detection / Prevention / Recovery for all 12 modes, residual risk, evidence):
+[failure-analysis.md](failure-analysis.md#task-8---failure-mode-analysis).
+
+| Item | Class | Change |
+|---|---|---|
+| Rebase of a feature that had merged `test` | ADD (defect) | **Reproduced:** the copies of another team's commits had new SHAs, no merge and no message, so the release was APPROVED. Rule 10 `FOREIGN_CHANGE_COPIED` (patch-id + owner named by the merge into test) blocks it, also after the other branch was deleted; an owner's own rebase is not flagged |
+| `check_hooks.py --verify-lock` documented as a CI check but run by no workflow | MODIFY | Added to PR Validation |
+| Force push, rebase, missing data at the CLI had no dedicated tests | ADD | `tests/test_failure_modes.py` (9 cases), acceptance A18 |
+| Failure matrix row "Missing hooks: n/a" | MODIFY | Detected by `check_hooks.py`; no Production impact |
+
+## Task 9 - Security Review (implemented)
+
+Inventory, tampering analysis and remaining risks: [security-review.md §5](security-review.md#5-task-9---unsafe-commands-and-local-metadata-tampering).
+
+| Item | Class | Change |
+|---|---|---|
+| `reset --hard`, `clean -fd`, `push --force` | KEEP (already replaced) | Not recommended anywhere; a repository scan test keeps it so |
+| `reset --keep ORIG_HEAD` in hooks, detector, runbook | MODIFY | `ORIG_HEAD` moves with pull/rebase/reset; replaced by the exact `<merge-sha>^1` (post-merge prints it) |
+| `git restore` / `git checkout --` without a copy | MODIFY | `git stash push -- <path>` first |
+| Restoring a force-pushed shared branch "from the reflog" | MODIFY | No second force push: `restore/<b>` branch + reviewed admin bypass, recorded centrally |
+| `git replace` / grafts / `GIT_*` env change the history the tools see | ADD (defect) | **Reproduced:** four contamination findings vanished in a tampered clone. `GitRepo` now ignores them; same verdict (tested) |
+| Clone check trusted `origin` | ADD | `--expected-origin` → `ORIGIN_UNEXPECTED`; credentials in URLs masked |
+| Writing git commands through the wrapper | KEEP | Refusal now tested for `replace`, `update-ref`, `gc`, `reflog expire`, `config` writes |
+

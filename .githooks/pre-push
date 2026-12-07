@@ -101,7 +101,8 @@ if [ $status -ne 0 ]; then
   cat >&2 <<'MSG'
 
   Recovery (safe):
-    not yet pushed : git branch backup/<branch>-<date> && git reset --keep ORIG_HEAD
+    not yet pushed : git branch backup/<branch>-<date> && git reset --keep <merge-sha>^1
+                     (<merge-sha> is listed above; cherry-pick later own commits from the backup)
     already pushed : rebuild from the last approved SHA (git switch -c <branch>-clean <sha>),
                      cherry-pick your own commits, open a PR, request re-UAT.
   Never use --force on shared branches. The CI release gate blocks this anyway.

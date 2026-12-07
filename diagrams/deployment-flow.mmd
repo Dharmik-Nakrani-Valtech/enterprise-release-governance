@@ -13,10 +13,11 @@ sequenceDiagram
     RM->>GH: PR RP-2026-12-01 -> main
     GH->>PG: pull_request event (fresh runner, fetch-depth 0)
     PG->>ENG: detect_test_merge --check-branches
-    PG->>ENG: validate_release --verify-git
-    ENG-->>PG: proof holds? (Release == Approved - Rejected - Test artifacts)
-    PG->>ENG: build_traceability --pre-deployment
-    alt any failure (unknown feature, failed UAT, manifest error, traceability gap, audit failure)
+    PG->>ENG: validate_release --verify-git (rules 1-10, approval metadata, registry pin)
+    ENG-->>PG: proof holds? (Release == Approved - Rejected - Test artifacts) + certificate
+    PG->>ENG: verify_release_certificate --expect-release-ref (independent, git only)
+    PG->>ENG: build_traceability --pre-deployment --base-ref (every commit, authorised approver)
+    alt any failure (unknown feature, failed UAT, manifest error, certificate, untraceable commit, audit failure)
         PG-->>GH: required check FAILED - merge blocked
         PG->>AP: audit artifact (BLOCKED)
     else all checks pass
@@ -27,8 +28,9 @@ sequenceDiagram
         ENV->>RM: required reviewer approval
         RM->>ENV: approve
         ENV->>DEP: run with exact production SHA
+        DEP->>ENG: validate_release against newest registry on main (revoked / expired?)
         DEP->>P: deploy SHA
-        DEP->>ENG: build_traceability (with deployment id)
+        DEP->>ENG: build_traceability --base-ref (with deployment id, JSON/MD/CSV reports)
         DEP->>AP: audit artifacts (DEPLOYED)
     end
     AP->>AP: create_audit_report (verify hash chains, 400-day retention)

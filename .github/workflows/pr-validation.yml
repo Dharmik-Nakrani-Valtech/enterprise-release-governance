@@ -162,4 +162,6 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: Hook lock matches the committed hooks (an edited hook needs a regenerated lock)
+        run: python scripts/check_hooks.py --verify-lock --no-audit
       - run: python -m pytest -q

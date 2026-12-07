@@ -129,6 +129,11 @@ Control authority is unchanged: everything that can block is server-side. `.gith
 | C-41 | Central ref policy: with an `origin` remote, short branch names and patterns resolve to `origin/*` only; local-only branches never count | Preventive | `GitRepo.resolve`, `expand_branches` | A17 |
 | C-42 | Clone consistency check: stale / pruned / unfetched refs, local-only governance data and audit events, shallow clone, `central_state_digest` | Detective | `scripts/check_clone_state.py` | A17 |
 | C-43 | Central manual governance records (Governance Record workflow); local `--append` refused outside CI | Preventive | `governance-record.yml`, `create_audit_report.py` | A17 |
+| C-44 | Rule 10: copies (rebase / cherry-pick) of other teams' commits that reached a shared branch, identified by patch-id and the owner named in the merge into test | Preventive | `shared_branch_contributions`, `FOREIGN_CHANGE_COPIED` | A18 |
+| C-45 | Hook lock verified in PR Validation (`check_hooks.py --verify-lock`) | Detective | `pr-validation.yml` | A12 |
+| C-46 | Tamper-resistant git wrapper: `--no-replace-objects`, grafts disabled, `core.fsmonitor=false`, redirecting `GIT_*` env scrubbed | Preventive | `GitRepo._run` | A19 |
+| C-47 | Tampering indicators in the clone check: `LOCAL_HISTORY_OVERRIDE`, `ORIGIN_UNEXPECTED` (credentials masked), `ALTERNATE_OBJECTS` | Detective | `check_clone_state.py` | A19 |
+| C-48 | Safe recovery commands only (exact `<merge-sha>^1`, stash before restore, rename instead of delete, no force push); enforced by a repository scan | Preventive | hooks, detector, runbook, `test_no_unsafe_command_is_recommended` | A19 |
 
 ## 6. Demonstration script (actual branching and release process)
 
@@ -183,6 +188,8 @@ Recorded by `python demo/run_acceptance.py --out acceptance-evidence`, which wri
 | A15 | Release integrity: Release = Approved − Rejected − Foreign test artifacts proven per commit; independent re-check rejects tampered, forged, incomplete and stale certificates | automated |
 | A16 | Traceability: every production commit traces to release, feature, PR, UAT approval and authorised approver; untraceable commits block; JSON/Markdown/CSV reports | automated |
 | A17 | Multi-repository: four clones reach the same verdict; local-only data ignored, refused or reported | automated |
+| A18 | Failure modes: force push, rebase, missing manifest or registry fail closed | automated |
+| A19 | Security: tampering cannot change the verdict and is reported; no unsafe command recommended | automated |
 | G1 | Known gap: Test content under a new identity (edited squash message; custom-message merge then reset of `test`) | recorded as **OPEN** (expected failure) until §14 is built |
 | M1 | Enforcement on the real GHES instance (required checks, rulesets, CODEOWNERS, environment) blocks a UI merge and a deployment | manual, sandbox repository |
 | M2 | Owner, effort, setup and rollback accepted | sign-off |

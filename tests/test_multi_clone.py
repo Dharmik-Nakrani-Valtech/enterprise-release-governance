@@ -9,17 +9,13 @@ import json
 import subprocess
 import sys
 
-import pytest
 
-from conftest import RELEASE_ID, SCRIPTS, GitSandbox, make_manifest, make_registry
+from conftest import RELEASE_ID, SCRIPTS, make_manifest, make_registry
 
 from check_clone_state import check_clone_state
 from governance_common import AuditLogger, GitRepo
 from test_governance_hardening import entry
 from validate_release import run_release_validation
-
-CLONES = ("dev_a", "dev_b", "release_manager", "fresh")
-
 
 def codes(report):
     return {f["code"] for f in report["findings"]}
@@ -27,27 +23,6 @@ def codes(report):
 
 def levels(report):
     return {f["code"]: f["level"] for f in report["findings"]}
-
-
-@pytest.fixture
-def cluster(scenario, tmp_path):
-    """Central bare repository built from the scenario, and four clones of it."""
-    seed, s = scenario
-    # A new PAYMENT version, released centrally, but deployed to Stage only in one clone (see below).
-    seed.switch("feature/payment")
-    seed.git("reset", "-q", "--hard", s["P2"])
-    s["P4"] = seed.commit("payment.py", "v4\n", "PAYMENT: v2.4")
-    seed.switch("RP-2026-12-02", "main")
-    seed.merge(s["P4"], "Release: merge PAYMENT 2.4.0")
-    seed.merge(s["C1"], "Release: merge CUSTOMER 1.8.0")
-    seed.switch("main")
-    origin = tmp_path / "origin.git"
-    subprocess.run(["git", "clone", "-q", "--bare", str(seed.path), str(origin)], check=True)
-    clones = {}
-    for name in CLONES:
-        subprocess.run(["git", "clone", "-q", str(origin), str(tmp_path / name)], check=True)
-        clones[name] = GitSandbox(tmp_path / name)
-    return origin, clones, s
 
 
 def validate(clone, mpath, rpath, ref, **kw):

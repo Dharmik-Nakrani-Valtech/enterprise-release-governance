@@ -68,7 +68,7 @@ if echo "$subject" | grep -Eiq "$pattern"; then
   This brings failed-UAT / foreign / temporary code into your branch.
 
   Not pushed yet : git branch backup/${branch//\//-}-\$(date +%Y%m%d%H%M%S)
-                   git reset --keep ORIG_HEAD
+                   git reset --keep $(git rev-parse HEAD)^1   # the merge's first parent: exactly before it
   Already pushed : do NOT force-push; contact the release manager
                    (see docs/operations-runbook.md, RB-02).
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
