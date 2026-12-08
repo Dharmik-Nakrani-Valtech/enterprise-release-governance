@@ -129,8 +129,6 @@ EXPLAINS_UNSAFE = {"docs/security-review.md", "docs/architecture.md"}
 EXPLAINS_UNSAFE_LINES = {                                 # lines that name unsafe commands to forbid or replace them
     ("scripts/governance_common.py", "or any other destructive op."),
     ("demo/run_acceptance.py", ") is recommended"),
-    ("docs/code-review.md", "| KEEP (already replaced) |"),
-    ("docs/code-review.md", "replaced by the exact `<merge-sha>^1`"),
     ("docs/final-proposal.md", "| Unsafe recovery commands ("),
 }
 SCANNED = ["README.md", "docs", "scripts", ".githooks", ".github", "demo", "deploy", "diagrams"]

@@ -88,7 +88,7 @@ Where it runs:
   `verification: offline`. In GitHub Actions, `GITHUB_REPOSITORY` and `GITHUB_TOKEN` are set, so the
   check runs online and verifies the PR. Online mode has not been run on the client GHES yet (M1).
 - Approver identity is the registry's directory id, checked against the allow-list. It is not
-  authenticated against the identity provider (open item, `code-review.md` §9).
+  authenticated against the identity provider (open item, [final-proposal.md §9](final-proposal.md#9-limitations-and-open-decisions)).
 - Commit `author` is taken from git config, not from GitHub authentication.
 - The release must reach `main` as a merge commit. A squash or rebase merge of RP into main creates
   new commits with no feature lineage, so they show as `UNTRACEABLE` and the run fails (the safe
