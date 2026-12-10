@@ -1,26 +1,39 @@
 #!/usr/bin/env bash
+# release-governance-hook-version: 3
 # -----------------------------------------------------------------------------
-# Release governance pre-push hook (DEVELOPER CONVENIENCE ONLY)
+# Release governance pre-push hook (DEVELOPER SAFETY CONTROL - not a governance control)
 #
-# Blocks pushing a feature/* branch that contains a merge of `test` (or other
-# integration branches) and blocks direct pushes to main/stage/test.
+# Blocks pushing a feature/*, RS* or RP* branch that contains a merge of a
+# shared branch (test, stage or any RS* Stage release branch) and blocks
+# direct pushes to main/stage/test.
 #
 # This hook is NOT a security control: it can be skipped with --no-verify,
 # deleted, or never installed. The authoritative controls are the GitHub
 # Actions workflows + branch protection. The hook simply gives earlier feedback.
 #
-# Install:  git config core.hooksPath hooks      (from the repository root)
+# Install:  git config core.hooksPath .githooks      (from the repository root)
+# Check:    python scripts/check_hooks.py [--self-test]
+# Every run appends one record to .git/release-governance/hook-audit.jsonl.
 # -----------------------------------------------------------------------------
 set -u
+set -f   # no pathname expansion: RS* is a branch pattern, not a file glob
+
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+for _rg_lib in "$(dirname "$0")/_hook_audit.sh" "$repo_root/.githooks/_hook_audit.sh"; do
+  # shellcheck source=/dev/null
+  [ -f "$_rg_lib" ] && . "$_rg_lib" && break
+done
+command -v rg_hook_begin >/dev/null 2>&1 || rg_hook_begin() { :; }
+rg_hook_begin pre-push
 
 remote_name="${1:-origin}"
-repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 detector="$repo_root/scripts/detect_test_merge.py"
-integration_branches="${RELEASE_GOVERNANCE_INTEGRATION_BRANCHES:-test}"
+integration_branches="${RELEASE_GOVERNANCE_INTEGRATION_BRANCHES:-test stage RS*}"
 
 # Read the ref list git gives us once, so both code paths can use it.
 pushed_refs="$(cat)"
-[ -z "$pushed_refs" ] && exit 0
+[ -z "$pushed_refs" ] && { RG_RESULT=SKIPPED; exit 0; }
+RG_DETAILS="$(printf '%s\n' "$pushed_refs" | awk '{sub("refs/heads/","",$3); printf "%s%s", sep, $3; sep=" "}')"
 
 # Refresh remote-tracking integration branches (read-only fetch; never fails the push)
 for b in $integration_branches; do
@@ -35,6 +48,7 @@ for candidate in python3 python py; do
 done
 
 if [ -n "$python_bin" ] && [ -f "$detector" ]; then
+  RG_MODE=python
   args=()
   for b in $integration_branches; do args+=(--integration-branch "$b"); done
   printf '%s\n' "$pushed_refs" | "$python_bin" "$detector" --repo "$repo_root" --hook pre-push "${args[@]}" "$remote_name"
@@ -43,9 +57,10 @@ fi
 
 # ---- Fallback: pure shell detection (no Python available) -------------------
 echo "[release-governance] Python detector unavailable - using shell fallback" >&2
+RG_MODE=fallback
 zero="0000000000000000000000000000000000000000"
 status=0
-pattern="^Merge (remote-tracking )?branch '(origin/)?($(echo "$integration_branches" | tr ' ' '|'))'"
+pattern="^Merge (remote-tracking )?branch '(origin/)?($(echo "$integration_branches" | sed 's/\*/.*/g' | tr ' ' '|'))'"
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "${local_ref:-}" ] && continue
   [ "$local_sha" = "$zero" ] && continue
@@ -54,7 +69,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     main|stage|test)
       echo "[release-governance] BLOCKED: direct push to '$branch' - open a pull request." >&2
       status=1; continue ;;
-    feature/*) ;;
+    feature/*|bugfix/*|hotfix/*|RS*|RP*) ;;
     *) continue ;;
   esac
   if [ "$remote_sha" = "$zero" ]; then range="$local_sha --not --remotes=$remote_name/main"; else range="$remote_sha..$local_sha"; fi
@@ -63,8 +78,10 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     echo "[release-governance] BLOCKED: '$branch' contains a merge of an integration branch ($integration_branches)." >&2
     status=1
   fi
-  for b in $integration_branches; do
-    tip="$(git rev-parse --verify --quiet "refs/remotes/$remote_name/$b" || true)"
+  for tip_ref in $(for b in $integration_branches; do git for-each-ref --format='%(refname)' "refs/remotes/$remote_name/$b"; done); do
+    b="${tip_ref#refs/remotes/$remote_name/}"
+    [ "$b" = "$branch" ] && continue        # an RS branch is not "merged into itself"
+    tip="$(git rev-parse --verify --quiet "$tip_ref" || true)"
     [ -z "$tip" ] && continue
     # shellcheck disable=SC2086
     for m in $(git rev-list --merges $range); do
@@ -84,7 +101,8 @@ if [ $status -ne 0 ]; then
   cat >&2 <<'MSG'
 
   Recovery (safe):
-    not yet pushed : git branch backup/<branch>-<date> && git reset --keep ORIG_HEAD
+    not yet pushed : git branch backup/<branch>-<date> && git reset --keep <merge-sha>^1
+                     (<merge-sha> is listed above; cherry-pick later own commits from the backup)
     already pushed : rebuild from the last approved SHA (git switch -c <branch>-clean <sha>),
                      cherry-pick your own commits, open a PR, request re-UAT.
   Never use --force on shared branches. The CI release gate blocks this anyway.

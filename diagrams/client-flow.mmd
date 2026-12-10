@@ -1,0 +1,20 @@
+%% Client overview: how a change travels to Production (docs/how-it-works.md, slide 4 of the overview deck)
+flowchart LR
+    D["1. Develop<br/>feature branch from main"] --> Q["2. QA<br/>tested together on test"]
+    Q --> U["3. UAT on Stage<br/>pass or fail recorded per commit"]
+    U --> B["4. Build release<br/>RP branch + manifest"]
+    B --> G{"GitHub check<br/>every commit passed UAT?"}
+    G -->|yes| A["5. Approve<br/>named reviewer"]
+    A --> P["6. Production<br/>only approved code"]
+    P --> E["7. Evidence<br/>who approved what + audit log"]
+    G -->|no| X["Blocked<br/>reason + fix step; rebuild and check again"]
+    X -.-> B
+    ACC["Accident: test merged into a feature"] -.->|"hook warns early (optional)"| D
+    ACC -.->|"skipped? still caught"| G
+
+    classDef gate fill:#E89F2B,stroke:#B87A15,color:#1E2924
+    classDef prod fill:#1F4D3A,stroke:#1F4D3A,color:#FFFFFF
+    classDef bad fill:#FBE9E6,stroke:#B83A2E,color:#7B241C
+    class G gate
+    class P prod
+    class X,ACC bad

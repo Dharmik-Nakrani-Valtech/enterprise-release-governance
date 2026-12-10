@@ -1,24 +1,38 @@
 #!/usr/bin/env bash
+# release-governance-hook-version: 3
 # -----------------------------------------------------------------------------
-# Release governance post-merge hook (DEVELOPER CONVENIENCE ONLY)
+# Release governance post-merge hook (DEVELOPER SAFETY CONTROL - not a governance control)
 #
-# Runs after a local merge/pull. If the current branch is feature/* and the
-# merge brought in `test` (or another integration branch) it prints a loud
-# warning with safe recovery steps and records a LOCAL audit entry in
-# .git/release-governance/audit.jsonl.
+# Runs after a local merge/pull. If the current branch is a feature, bugfix,
+# hotfix, RS* or RP* branch and the merge brought in a shared branch (test,
+# stage or an RS* Stage release branch) it prints a loud warning with safe
+# recovery steps.
 #
 # post-merge cannot undo anything and is never authoritative; GitHub Actions
-# (pr-validation / production-gate) enforce the policy centrally.
+# (pr-validation / release-validation / production-gate) enforce the policy.
 #
-# Install:  git config core.hooksPath hooks
+# Install:  git config core.hooksPath .githooks
+# Check:    python scripts/check_hooks.py [--self-test]
+# Every run appends one record to .git/release-governance/hook-audit.jsonl.
 # -----------------------------------------------------------------------------
 set -u
+set -f   # no pathname expansion: RS* is a branch pattern, not a file glob
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
-branch="$(git symbolic-ref --short -q HEAD || true)"
-case "$branch" in feature/*) ;; *) exit 0 ;; esac
+for _rg_lib in "$(dirname "$0")/_hook_audit.sh" "$repo_root/.githooks/_hook_audit.sh"; do
+  # shellcheck source=/dev/null
+  [ -f "$_rg_lib" ] && . "$_rg_lib" && break
+done
+command -v rg_hook_begin >/dev/null 2>&1 || rg_hook_begin() { :; }
+rg_hook_begin post-merge
 
-integration_branches="${RELEASE_GOVERNANCE_INTEGRATION_BRANCHES:-test}"
+branch="$(git symbolic-ref --short -q HEAD || true)"
+case "$branch" in
+  feature/*|bugfix/*|hotfix/*|RS*|RP*) ;;
+  *) RG_RESULT=SKIPPED; exit 0 ;;
+esac
+
+integration_branches="${RELEASE_GOVERNANCE_INTEGRATION_BRANCHES:-test stage RS*}"
 detector="$repo_root/scripts/detect_test_merge.py"
 
 python_bin=""
@@ -29,30 +43,32 @@ for candidate in python3 python py; do
 done
 
 if [ -n "$python_bin" ] && [ -f "$detector" ]; then
+  RG_MODE=python
   args=()
   for b in $integration_branches; do args+=(--integration-branch "$b"); done
-  "$python_bin" "$detector" --repo "$repo_root" --hook post-merge "${args[@]}" || true
-  exit 0
+  if ! "$python_bin" "$detector" --repo "$repo_root" --hook post-merge "${args[@]}"; then
+    RG_RESULT=WARNING
+  fi
+  exit 0      # post-merge never fails: the merge has already happened
 fi
 
 # ---- Fallback without Python -----------------------------------------------
+RG_MODE=fallback
 parents="$(git rev-list --parents -n 1 HEAD | wc -w)"
 [ "$parents" -lt 3 ] && exit 0   # not a merge commit (fast-forward or squash)
 subject="$(git log -1 --format=%s HEAD)"
-pattern="^Merge (remote-tracking )?branch '(origin/)?($(echo "$integration_branches" | tr ' ' '|'))'"
+pattern="^Merge (remote-tracking )?branch '(origin/)?($(echo "$integration_branches" | sed 's/\*/.*/g' | tr ' ' '|'))'"
 if echo "$subject" | grep -Eiq "$pattern"; then
-  log_dir="$(git rev-parse --absolute-git-dir)/release-governance"
-  mkdir -p "$log_dir"
-  printf '{"timestamp":"%s","user":"%s","action":"TEST_MERGE_DETECTION","result":"WARNING","feature":"%s","details":{"mode":"post-merge-fallback","commit":"%s","subject":"%s"}}\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(git config user.name)" "$branch" "$(git rev-parse HEAD)" "$subject" >> "$log_dir/audit.jsonl"
+  RG_RESULT=WARNING
+  RG_DETAILS="$subject"
   cat >&2 <<MSG
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  WARNING: an integration branch was merged into $branch
+  WARNING: a shared branch was merged into $branch
   ($subject)
-  This brings failed-UAT / foreign / temporary code into your feature.
+  This brings failed-UAT / foreign / temporary code into your branch.
 
   Not pushed yet : git branch backup/${branch//\//-}-\$(date +%Y%m%d%H%M%S)
-                   git reset --keep ORIG_HEAD
+                   git reset --keep $(git rev-parse HEAD)^1   # the merge's first parent: exactly before it
   Already pushed : do NOT force-push; contact the release manager
                    (see docs/operations-runbook.md, RB-02).
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!

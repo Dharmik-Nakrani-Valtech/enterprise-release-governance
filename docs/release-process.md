@@ -3,13 +3,60 @@
 ## Roles
 Developer · UAT Lead · Release Manager · Production Approver (see [architecture.md](architecture.md#5-governance-model)).
 
+## The process
+
+```
+main ──> feature/*                         development
+feature/* ──> test                         QA on the shared Test environment (all teams)
+main + selected features ──> RSDDMMYYYY ──> stage      Stage release - UAT runs on Stage
+main + UAT-approved features ──> RPDDMMYYYY ──> main   Production release
+```
+
+Branch names are exact and top-level: `RS19112026`, `RP01122026`, with an optional upper-case suffix for
+a second release on the same day or a hotfix (`RP01122026-HF1`). `release_id` in the manifest equals the
+branch name. `test`, `stage` and every `RS*` branch are **shared**: they contain other teams' work and are never
+merged into a feature, an `RS*` or an `RP*` branch.
+
 ## 1. Feature development
 1. Branch from `main`: `git switch -c feature/payment origin/main`.
-2. Keep current with `main` only: `git merge origin/main` (never `test`, `stage`, `release/*` or another feature).
-3. Open PR `feature/payment -> test`. `PR Validation` must pass. Merge with **merge commit**.
+2. Keep current with `main` only: `git merge origin/main` (never `test`, `stage`, an `RS*`/`RP*` branch or
+   another feature).
+3. Open PR `feature/payment -> test`. `PR Validation` must pass. Merge with **merge commit** (a squash-merge
+   into `test` is tolerated - reported as `SQUASH_DEPLOYMENT` - but loses the link from Test to the feature).
 
-## 2. UAT
-1. UAT runs on the `test` environment.
+## 2. Stage release (Release Manager) - selecting features for UAT
+1. Check the records against what is deployed (two repositories, RB-11):
+   `python scripts/check_feature_records.py --repo . --registry release-data/uat-registry.json --base-ref origin/main`.
+2. Every feature selected for Stage needs a registry entry for the exact commit, normally `PENDING`
+   (UAT has not run yet). A `FAILED`/`REVOKED` feature or a feature without a record cannot be selected.
+3. Assemble the RS branch from `main` with one `--no-ff` merge per selected commit - never a branch head:
+
+```bash
+git fetch --prune origin
+git switch -c RS19112026 origin/main
+git merge --no-ff -m "Stage release RS19112026: PAYMENT 2.3.0"  <commit_sha from the registry>
+git merge --no-ff -m "Stage release RS19112026: CUSTOMER 1.8.0" <commit_sha from the registry>
+```
+
+4. Manifest: `release_id: RS19112026`, `release_branch: RS19112026`, `target_environment: stage`, the
+   selected features under `approved_features` (decision `SELECTED_FOR_UAT`). Validate and push:
+
+```bash
+python scripts/validate_release.py --verify-git --base-ref origin/main --release-ref HEAD --expected-target stage
+git push -u origin RS19112026
+```
+
+5. PR `RS19112026 -> stage` (1 approval). `Release Validation` and PR checks must pass. Deploy Stage.
+
+> **Known process issue - release records on shared branches.** The manifest and registry live in
+> `release-data/` on the release branch. A second RS branch that also commits `release-data/` conflicts with
+> the first one on `stage`, and resolving the conflict on GitHub means merging `stage` into the RS branch,
+> which the policy forbids. Until the records move out of the release branches (options in
+> [governance-enhancements.md](governance-enhancements.md#15-release-records-on-shared-branches)), only one open
+> RS branch at a time should carry `release-data/` changes; validate the others with `--manifest <file>`.
+
+## 3. UAT on Stage
+1. UAT runs on the Stage environment against the commits deployed by the RS branch.
 2. The UAT lead records the decision in `release-data/uat-registry.json` with a **new** entry
    (never edit an existing one):
 
@@ -19,68 +66,72 @@ Developer · UAT Lead · Release Manager · Production Approver (see [architectu
   "feature_id": "PAYMENT",
   "version": "2.3.0",
   "branch": "feature/payment",
-  "commit_sha": "<exact SHA that was tested - the feature branch tip merged into test>",
+  "commit_sha": "<exact SHA deployed to Stage - the commit merged into the RS branch>",
   "status": "PASSED",
   "approver": { "id": "uat.lead.payments", "name": "Payments UAT Lead", "role": "UAT Lead" },
   "timestamp": "2026-11-20T15:45:00Z",
   "valid_until": "2027-02-20T00:00:00Z",
   "pull_requests": [101],
+  "work_items": ["PAY-455"],
   "evidence": [ { "type": "test-report", "uri": "https://evidence.example.com/...", "sha256": "<digest>" } ]
 }
 ```
 
    - `FAILED` / `REVOKED` entries require `comments`.
+   - The approver must be listed in `release-data/uat-approvers.json` for this feature and active. The gate
+     reads the allow-list from the PR **base**, so a new approver must be merged before they can approve.
+   - Use the current time; a decision dated before the feature's latest recorded decision is rejected.
    - To withdraw an approval, append a `REVOKED` entry with `supersedes`.
 3. Open a PR; `UAT Validation` enforces schema, conflicts, append-only history and that the PR author is not
    the approver. CODEOWNERS (`uat-leads`) must approve.
 
-Finding the tested SHA: `git log -1 --format=%H <test-merge-commit>^2` returns the feature commit merged into
-`test` by that merge.
+Finding the Stage-tested SHA: `git log -1 --format=%H <RS merge commit>^2`.
 
-## 3. Release assembly (Release Manager)
-
-```bash
-git fetch --prune origin
-git switch -c release/RP-2026-12-01 origin/main
-
-# One --no-ff merge per approved feature, using the UAT-approved SHA - never the branch head
-git merge --no-ff -m "Release RP-2026-12-01: PAYMENT 2.3.0"  3f6c2a9d8e1b47c0a5d29e8f71b3c4d5e6f70812
-git merge --no-ff -m "Release RP-2026-12-01: CUSTOMER 1.8.0" 9a1b2c3d4e5f60718293a4b5c6d7e8f901234567
-```
-
-Update `release-data/release-manifest.yaml` on the release branch (approved and rejected features, change
-ticket, `created_by`). Validate locally before pushing:
+## 4. Production release (Release Manager)
+1. Select only features reported `READY` by `check_feature_records.py`. A `PASSED` commit that never reached
+   `stage` or an `RS*` branch is blocked as `UNTESTED_APPROVAL`; a newer commit than the one tested is
+   `APPROVED_NOT_DEPLOYED_AS_IS` (warning: decide whether to re-run UAT).
+2. Assemble the RP branch from `main` with one `--no-ff` merge per **approved** commit. Never merge the RS
+   branch or `stage` into the RP branch: they also carry the features that failed or are still pending.
 
 ```bash
-python scripts/validate_release.py --verify-git --base-ref origin/main --release-ref HEAD
-git push -u origin release/RP-2026-12-01
+git switch -c RP01122026 origin/main
+git merge --no-ff -m "Release RP01122026: PAYMENT 2.3.0"  <approved commit_sha>
+git merge --no-ff -m "Release RP01122026: CUSTOMER 1.8.0" <approved commit_sha>
 ```
 
-`Release Validation` runs on the push.
+3. Manifest: `release_id`/`release_branch: RP01122026`, `target_environment: production`, approved and
+   rejected features, `change_ticket`, `created_by` (= your GitHub login; the gate checks it against the PR
+   author), `uat_registry_sha256` (pin of the registry the release was approved against), and per approved
+   feature an `approval` block copied from the registry's latest decision (`uat_entry_id`, `approved_by`,
+   `approved_at`). The gate requires it and blocks any difference (`APPROVAL_MISMATCH`), so a decision that
+   changed after planning - for example a revocation - cannot slip through. Validate and push:
+
+```bash
+python scripts/validate_release.py --verify-git --base-ref origin/main --release-ref HEAD \
+  --expected-target production --require-registry-pin --require-approval-metadata
+git push -u origin RP01122026
+```
+
+4. PR `RP01122026 -> main` (2 approvals, CODEOWNERS). `Production Gate / gate` must pass.
+5. Merge with **merge commit**. `Production Gate` re-runs on the push to `main`; the `deploy` job waits for the
+   `production` environment approval, re-checks against the newest registry and deploys the exact verified SHA.
+6. Final traceability report and audit artifacts are published (`audit-publish`).
+7. Tag the release: `git tag -s RP01122026 <main sha> && git push origin refs/tags/RP01122026`
+   (the tag has the branch's name: always push it with the full `refs/tags/` path).
 
 ### Merge conflicts during assembly
-Resolve them on the release branch in the merge commit. A resolution that changes files beyond its parents
-is reported as `MANUAL_MERGE_RESOLUTION` (warning; an error with `strict_merges: true`). Recommended for
-production: resolve conflicts *in the feature branch* (merge `main` into the feature, re-UAT) so the
-release merges stay mechanical.
+A resolution that changes files beyond its parents is reported as `MANUAL_MERGE_RESOLUTION` - an error,
+because `strict_merges` is on by default. Resolve conflicts *in the feature branch* (merge `main` into the
+feature, redeploy to Test/Stage, re-run UAT) so the release merges stay mechanical.
 
-## 4. Stage
-1. PR `release/RP-2026-12-01 -> stage` (1 approval). `Release Validation` + PR checks must pass.
-2. Deploy to Stage, run smoke/regression tests.
-
-## 5. Production
-1. PR `release/RP-2026-12-01 -> main` (2 approvals, CODEOWNERS). `Production Gate / gate` must pass.
-2. Merge with **merge commit**.
-3. `Production Gate` re-runs on the push to `main`, then the `deploy` job waits for the `production`
-   environment approval and deploys the exact verified SHA.
-4. Final traceability report and audit artifacts are published (`audit-publish`).
-5. Tag the release: `git tag -s RP-2026-12-01 <main sha> && git push origin RP-2026-12-01`.
-
-## 6. After release
-- Delete merged `release/*` only after the audit artifact is archived.
-- Rejected features stay out until a new UAT `PASSED` entry for a new version exists.
+## 5. After release
+- Delete merged `RS*`/`RP*` branches only after the audit artifact is archived (once an RS branch is merged,
+  `stage` keeps its history, which is what the gate uses as "tested on Stage").
+- Rejected features stay out until a new `PASSED` entry for a new version exists.
 
 ## Hotfix
-Hotfixes follow the same path at higher speed: `feature/hotfix-<id>` from `main` → PR to `test` → expedited UAT
-entry → `release/RP-YYYY-MM-DD-HF1` with its own manifest → `stage` (optional per change policy) → `main`.
-There is no bypass path to `main`.
+Hotfixes follow the same path at higher speed: `hotfix/<id>` from `main` → PR to `test` →
+`RSDDMMYYYY-HF1` → `stage` → expedited UAT entry → `RPDDMMYYYY-HF1` → `main`.
+The Stage step is not optional: the gate blocks a Production approval for a commit that never reached Stage
+(`UNTESTED_APPROVAL`). There is no bypass path to `main`; an emergency follows RB-09.

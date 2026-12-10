@@ -1,0 +1,9 @@
+{
+  "$comment": "UAT approver allow-list. Owned by Security Engineering (CODEOWNERS), not by UAT leads. A new PASSED/FAILED/REVOKED registry entry must name an ACTIVE approver authorised for that feature ('*' = all features). Set active=false for leavers: their past decisions stay valid; to withdraw one, append a REVOKED entry. Use directory IDs, not personal data beyond need.",
+  "schema_version": "1.0",
+  "approvers": [
+    { "id": "uat.lead.payments",  "name": "Payments UAT Lead",  "features": ["PAYMENT"],   "active": true },
+    { "id": "uat.lead.customer",  "name": "Customer UAT Lead",  "features": ["CUSTOMER"],  "active": true },
+    { "id": "uat.lead.reporting", "name": "Reporting UAT Lead", "features": ["REPORTING"], "active": true }
+  ]
+}

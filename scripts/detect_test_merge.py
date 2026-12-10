@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
-"""Detect `test -> feature/*` merges and other forbidden branch flows.
+"""Detect merges of shared branches (`test`, `stage`, `RS*`) into feature branches, and other
+forbidden branch flows.
+
+Branch model (client process):
+    main -> feature/*                      development
+    feature/* -> test                      QA on the shared Test environment
+    main + selected feature SHAs -> RSDDMMYYYY -> stage     Stage release, UAT on Stage
+    main + UAT-approved feature SHAs -> RPDDMMYYYY -> main  Production release
 
 Modes
 -----
 CI range scan (authoritative, runs in GitHub Actions):
     python scripts/detect_test_merge.py --base <base-sha> --head <head-sha> \
-        --head-branch feature/payment [--integration-branch test]
+        --head-branch feature/payment [--integration-branch test --integration-branch stage --integration-branch 'RS*']
 
 PR branch policy (authoritative):
     python scripts/detect_test_merge.py --check-branches --base-branch feature/payment --head-branch test
@@ -20,6 +27,8 @@ Detection signals
   TEST_ARTIFACTS_PRESENT  range contains test's own merge commits (covers fast-forward / pull of test)
   TEST_ONLY_COMMITS       range contains commits made directly on test (temporary test code)
   TEST_MERGE_MESSAGE      merge subject such as "Merge branch 'test'" (works without test ref)
+  TEST_SQUASH_DETECTED    `git merge --squash <shared branch>`: the default squash message lists
+                          commits that exist only on a shared branch (an edited message is NOT detected)
   FORBIDDEN_BRANCH_FLOW   PR head/base combination violates branch policy
 
 Exit codes: 0 clean, 1 forbidden flow detected, 2 infrastructure error.
@@ -39,8 +48,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from governance_common import (  # noqa: E402
     EXIT_OK, EXIT_USAGE_OR_INFRA, EXIT_VALIDATION_FAILED, ZERO_SHA, AuditError, AuditLogger,
-    GitRepo, GovernanceError, annotate, ref_candidates, write_json, write_step_summary,
+    GitRepo, GovernanceError, annotate, current_actor, expand_branches, recovery_for, ref_candidates, write_json,
+    write_step_summary,
 )
+from reverse_merge import build_incident, summary_lines  # noqa: E402
 
 CRITICAL, HIGH, MEDIUM, INFO = "CRITICAL", "HIGH", "MEDIUM", "INFO"
 SEVERITY_RANK = {INFO: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3}
@@ -48,14 +59,21 @@ SEVERITY_RANK = {INFO: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3}
 # Branch policy: which heads may be merged into which bases.
 # A base pattern maps to (allowed_head_patterns, forbidden_head_patterns).
 BRANCH_POLICY: dict[str, dict[str, list[str]]] = {
-    # Hotfixes also reach stage/main only through a release/* branch with its own manifest.
-    "main":      {"allowed": ["release/*"], "forbidden": []},
-    "stage":     {"allowed": ["release/*"], "forbidden": []},
+    # Production releases only: RPDDMMYYYY[-SUFFIX] (hotfixes too, e.g. RP03122026-HF1).
+    "main":      {"allowed": ["RP*"], "forbidden": []},
+    # Stage releases only: RSDDMMYYYY[-SUFFIX]; UAT runs on stage.
+    "stage":     {"allowed": ["RS*"], "forbidden": []},
     "test":      {"allowed": ["feature/*", "bugfix/*", "hotfix/*"], "forbidden": []},
-    "release/*": {"allowed": ["feature/*", "main"], "forbidden": []},
-    "feature/*": {"allowed": [], "forbidden": ["test", "stage", "release/*", "hotfix/*"]},
+    # Release branches are assembled from main plus exact feature commits - never from shared branches
+    # or from another release branch (an RS branch contains features that may fail UAT).
+    "RS*":      {"allowed": ["feature/*", "bugfix/*", "hotfix/*", "main"], "forbidden": ["test", "stage", "RP*"]},
+    "RP*":      {"allowed": ["feature/*", "bugfix/*", "hotfix/*", "main"], "forbidden": ["test", "stage", "RS*"]},
+    "feature/*": {"allowed": [], "forbidden": ["test", "stage", "RS*", "RP*", "hotfix/*"]},
 }
 PROTECTED_DIRECT_PUSH = ["main", "stage", "test"]
+# Branches whose content must never include a shared branch (checked by the hooks).
+GUARDED_BRANCHES = ("feature/*", "bugfix/*", "hotfix/*", "RS*", "RP*")
+DEFAULT_INTEGRATION = ["test", "stage", "RS*"]
 
 
 @dataclass
@@ -100,16 +118,25 @@ def check_branch_pair(base_branch: str, head_branch: str) -> list[Finding]:
     return findings
 
 
+def _name_re(name: str) -> str:
+    """Branch name or glob (RS*) -> regex fragment."""
+    return re.escape(name).replace(r"\*", "[^'\\s]*").replace(r"\?", "[^'\\s]")
+
+
 def _merge_message_re(integration_branches: Sequence[str]) -> re.Pattern[str]:
-    names = "|".join(re.escape(b) for b in integration_branches)
+    names = "|".join(_name_re(b) for b in integration_branches)
     return re.compile(
         rf"^Merge (?:remote-tracking )?branch '(?:origin/)?(?:{names})'"
         rf"|^Merge pull request #\d+ from [^\s/]+/(?:{names})\s*$"
         rf"|^Merge branch '(?:{names})' of ", re.IGNORECASE)
 
 
-def detect_in_range(repo: GitRepo, base: str, head: str, *, integration_branches: Sequence[str] = ("test",),
-                    head_branch: str | None = None) -> list[Finding]:
+SQUASH_HEADER = "Squashed commit of the following:"
+SQUASH_COMMIT_RE = re.compile(r"^commit ([0-9a-f]{40})\b", re.MULTILINE)
+
+
+def detect_in_range(repo: GitRepo, base: str, head: str, *, integration_branches: Sequence[str] = tuple(DEFAULT_INTEGRATION),
+                    head_branch: str | None = None, detection: str = "pr-validation") -> list[Finding]:
     base_sha = repo.resolve(base)
     head_sha = repo.resolve(head)
     if not head_sha:
@@ -126,19 +153,21 @@ def detect_in_range(repo: GitRepo, base: str, head: str, *, integration_branches
     # Only the first-parent chain is used: a commit that reached another feature branch through a
     # merge (for example a second branch that also merged test) must not hide temporary test code.
     own_refs = {f"refs/heads/{head_branch}", f"refs/remotes/origin/{head_branch}"} if head_branch else set()
-    other_feature_tips = [sha for name, sha in repo.refs(["refs/heads/feature/", "refs/remotes/origin/feature/"]).items()
-                          if name not in own_refs]
+    feature_prefixes = ["refs/remotes/origin/feature/"] if repo.central_refs else \
+        ["refs/heads/feature/", "refs/remotes/origin/feature/"]
+    other_feature_tips = [sha for name, sha in repo.refs(feature_prefixes).items() if name not in own_refs]
     feature_owned: set[str] = set()
     for tip_sha in set(other_feature_tips):
         feature_owned.update(repo.rev_list([tip_sha], [base_sha], first_parent=True))
 
-    for branch in integration_branches:
-        ref, tip = repo.resolve_first(ref_candidates(branch))
-        if not tip:
-            findings.append(Finding("INTEGRATION_REF_UNAVAILABLE", MEDIUM,
-                                    f"'{branch}' not available locally; structural detection limited "
-                                    "(CI fetches all refs and re-checks)"))
-            continue
+    resolved, unavailable = expand_branches(repo, integration_branches, exclude=[head_branch or ""])
+    for branch in unavailable:
+        findings.append(Finding("INTEGRATION_REF_UNAVAILABLE", MEDIUM,
+                                f"'{branch}' not available locally; structural detection limited "
+                                "(CI fetches all refs and re-checks)"))
+    integration_only: set[str] = set()
+    for ref, tip in resolved:
+        branch = ref.removeprefix("refs/remotes/origin/").removeprefix("refs/heads/")
         fp_all = set(repo.rev_list([tip], [base_sha], first_parent=True))
         fp_merges = set(repo.rev_list([tip], [base_sha], first_parent=True, merges_only=True))
         direct = set(repo.rev_list([tip], [base_sha], first_parent=True, no_merges=True)) - feature_owned
@@ -151,7 +180,8 @@ def detect_in_range(repo: GitRepo, base: str, head: str, *, integration_branches
                                             f"'{branch}' was merged into {head_branch or head} "
                                             f"(merge {merge[:12]}, parent {parent[:12]} is on {ref})",
                                             commit=merge, details={"integration_ref": ref, "parent": parent,
-                                                                   "subject": repo.subject(merge)}))
+                                                                   "subject": repo.subject(merge),
+                                                                   "shared_branch": branch}))
         hits = commits & fp_merges - structural
         if hits:
             findings.append(Finding("TEST_ARTIFACTS_PRESENT", CRITICAL,
@@ -164,6 +194,24 @@ def detect_in_range(repo: GitRepo, base: str, head: str, *, integration_branches
                                     f"{len(direct_hits)} commit(s) made directly on '{branch}' "
                                     "(temporary test code) are in the branch",
                                     details={"commits": sorted(direct_hits)[:25]}))
+        # Everything that reached this shared branch but is not part of the head's own work.
+        integration_only |= set(repo.rev_list([tip], [base_sha])) - commits
+
+    # `git merge --squash <shared branch>` leaves no merge commit. Its default message lists the squashed
+    # commits; any of them that exist only on a shared branch prove the import. An edited message defeats
+    # this check - content-level detection is a known gap (docs/governance-enhancements.md).
+    for commit in repo.rev_list([head_sha], [base_sha], no_merges=True):
+        body = repo.message(commit)
+        if SQUASH_HEADER not in body:
+            continue
+        listed = set(SQUASH_COMMIT_RE.findall(body))
+        foreign = sorted(listed & integration_only)
+        if foreign:
+            structural.add(commit)
+            findings.append(Finding("TEST_SQUASH_DETECTED", CRITICAL,
+                                    f"commit {commit[:12]} squashes {len(foreign)} commit(s) that exist only on a shared "
+                                    "branch (git merge --squash of test/stage/RS*)",
+                                    commit=commit, details={"squashed_foreign_commits": foreign[:25], "kind": "squash"}))
 
     pattern = _merge_message_re(integration_branches)
     for merge in merges:
@@ -173,7 +221,15 @@ def detect_in_range(repo: GitRepo, base: str, head: str, *, integration_branches
         if pattern.search(subject):
             findings.append(Finding("TEST_MERGE_MESSAGE", HIGH,
                                     f"merge commit {merge[:12]} subject indicates an integration-branch merge: {subject!r}",
-                                    commit=merge))
+                                    commit=merge, details={"kind": "message"}))
+
+    # Scenario 1: record when / who / branch / commit, and how far the cleanup has got, for every reverse merge.
+    for f in findings:
+        if f.code in ("TEST_MERGE_DETECTED", "TEST_SQUASH_DETECTED", "TEST_MERGE_MESSAGE") and f.commit:
+            f.details["incident"] = build_incident(
+                repo, f.commit, branch=head_branch or head, shared_branch=f.details.get("shared_branch"),
+                shared_parent=f.details.get("parent"), history=commits, detected_by=current_actor(),
+                detection=detection, kind=f.details.get("kind", "merge"))
     return findings
 
 
@@ -186,21 +242,33 @@ def _emit(findings: list[Finding], audit: AuditLogger, context: dict[str, Any], 
         annotate(level, f"{f.code}: {f.message}")
         audit.log("TEST_MERGE_DETECTION", "BLOCKED" if f in blocking else "WARNING",
                   feature=context.get("head_branch"), details={**asdict(f), **context})
+        if "incident" in f.details:
+            audit.log("REVERSE_MERGE_DETECTED", "BLOCKED" if f in blocking else "WARNING",
+                      feature=f.details["incident"]["branch"], details=f.details["incident"])
     if not findings:
         audit.log("TEST_MERGE_DETECTION", "CLEAN", feature=context.get("head_branch"), details=context)
-    payload = {"context": context, "blocking": bool(blocking), "findings": [asdict(f) for f in findings]}
+    incidents = [f.details["incident"] for f in findings if "incident" in f.details]
+    recovery = recovery_for([f"{f.code}: x" for f in blocking])
+    payload = {"context": context, "blocking": bool(blocking), "findings": [asdict(f) for f in findings],
+               "reverse_merges": incidents, "recovery": recovery}
     if output:
         write_json(output, payload)
     if blocking:
         write_step_summary("## ⛔ Forbidden branch flow detected\n" +
-                           "\n".join(f"- **{f.code}** ({f.severity}): {f.message}" for f in blocking))
+                           "\n".join(f"- **{f.code}** ({f.severity}): {f.message}" for f in blocking) +
+                           ("\n\n### Reverse merges\n" + "\n".join(f"- {l}" for l in summary_lines(incidents))
+                            if incidents else "") +
+                           "\n\n### Recovery\n" + "\n".join(f"- {r['runbook']}: {r['action']}" for r in recovery))
     return EXIT_VALIDATION_FAILED if blocking else EXIT_OK
 
 
 RECOVERY_TEXT = """
   Recovery (safe, no history rewrite of shared branches):
-    NOT pushed yet :  git branch backup/{branch}-$(date +%Y%m%d%H%M%S)
-                      git reset --keep ORIG_HEAD      # refuses to discard local work, unlike --hard
+    NOT pushed yet :  git branch backup/{branch}-$(date +%Y%m%d%H%M%S)   # keeps every commit reachable
+                      git log -1 --format='%H %s' <merge-sha>           # the merge listed above: confirm it
+                      git reset --keep <merge-sha>^1  # its first parent = your branch before the merge;
+                                                      # --keep refuses to discard local work, unlike --hard
+                      git cherry-pick <your commits after the merge>    # from the backup branch, if any
     ALREADY pushed :  do NOT force-push. Rebuild the branch from the last approved commit:
                       git switch -c {branch}-clean <last-clean-sha>
                       git cherry-pick <your own commits after that sha>
@@ -224,7 +292,7 @@ def hook_pre_push(repo: GitRepo, remote: str, stdin_lines: Sequence[str], integr
             all_findings.append(Finding("DIRECT_PUSH_PROTECTED", CRITICAL,
                                         f"direct push to '{branch}' is not allowed; open a pull request"))
             continue
-        if not branch.startswith("feature/"):
+        if not any(fnmatch.fnmatchcase(branch, pattern) for pattern in GUARDED_BRANCHES):
             continue
         base = remote_sha if remote_sha != ZERO_SHA and repo.commit_exists(remote_sha) else None
         if base is None:
@@ -232,7 +300,7 @@ def hook_pre_push(repo: GitRepo, remote: str, stdin_lines: Sequence[str], integr
         if base is None:
             continue
         all_findings.extend(detect_in_range(repo, base, local_sha, integration_branches=integration,
-                                            head_branch=branch))
+                                            head_branch=branch, detection="pre-push"))
     code = _emit(all_findings, audit, {"mode": "pre-push", "remote": remote}, None, HIGH)
     if code:
         print("\n*** PUSH BLOCKED by release-governance pre-push hook ***" + RECOVERY_TEXT.format(branch="<branch>"),
@@ -242,20 +310,23 @@ def hook_pre_push(repo: GitRepo, remote: str, stdin_lines: Sequence[str], integr
 
 def hook_post_merge(repo: GitRepo, integration: Sequence[str], audit: AuditLogger) -> int:
     branch = repo.current_branch() or ""
-    if not branch.startswith("feature/"):
+    if not any(fnmatch.fnmatchcase(branch, pattern) for pattern in GUARDED_BRANCHES):
         return EXIT_OK
     head = repo.resolve("HEAD")
     parents = repo.parents(head) if head else []
     findings: list[Finding] = []
     if len(parents) > 1:
-        findings = detect_in_range(repo, parents[0], head, integration_branches=integration, head_branch=branch)
+        findings = detect_in_range(repo, parents[0], head, integration_branches=integration, head_branch=branch,
+                                   detection="post-merge")
     serious = [f for f in findings if SEVERITY_RANK[f.severity] >= SEVERITY_RANK[HIGH]]
     _emit(findings, audit, {"mode": "post-merge", "head_branch": branch}, None, CRITICAL)
     if serious:
         print("\n" + "!" * 72 + f"\n  WARNING: you merged an integration branch into {branch}.\n"
               "  This branch now contains unapproved code from other features." +
               RECOVERY_TEXT.format(branch=branch) + "!" * 72, file=sys.stderr)
-    return EXIT_OK  # post-merge cannot block; it warns and records
+    # post-merge cannot undo the merge. A non-zero code only tells the hook wrapper to record WARNING;
+    # the hook itself always exits 0.
+    return EXIT_VALIDATION_FAILED if serious else EXIT_OK
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -274,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--audit-required", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
-    integration = args.integration or ["test"]
+    integration = args.integration or list(DEFAULT_INTEGRATION)
     repo = GitRepo(args.repo)
 
     try:

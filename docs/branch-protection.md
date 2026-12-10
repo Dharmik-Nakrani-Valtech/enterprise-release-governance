@@ -7,7 +7,10 @@ Verify each setting is available on your GHES version.
 
 ## Summary
 
-| Setting | `main` | `stage` | `test` | `release/*` | `feature/*` |
+Client process: `feature/* -> test` (QA), `RSDDMMYYYY -> stage` (Stage release, UAT on Stage),
+`RPDDMMYYYY -> main` (Production release).
+
+| Setting | `main` | `stage` | `test` | `RS*`, `RP*` | `feature/*` |
 |---|---|---|---|---|---|
 | Require pull request | ✅ | ✅ | ✅ | - (push restricted to release managers) | optional |
 | Required approvals | **2** | **1** | 1 | - | - |
@@ -17,14 +20,19 @@ Verify each setting is available on your GHES version.
 | Required status checks | all (below) | release + PR checks | PR Validation | runs on push; enforced at the PR into `stage`/`main` | - (see below) |
 | Require branches up to date | ✅ | ✅ | - | - | - |
 | Block direct push | ✅ | ✅ | ✅ | everyone except `release-managers` | - |
-| Block force push | ✅ | ✅ | ✅ | ✅ | ✅ (shared branches) |
+| Block force push | ✅ | ✅ | ✅ | ✅ (an `RS*` branch is shared once on Stage) | ✅ (shared branches) |
 | Block deletion | ✅ | ✅ | ✅ | ✅ | - |
-| Allowed merge methods | **merge commit** | merge commit | merge commit | merge commit | any |
+| Allowed merge methods | **merge commit** | merge commit | merge commit (squash tolerated, see below) | merge commit | any |
 | Require signed commits | recommended | recommended | - | recommended | - |
 | Include administrators / empty bypass list | ✅ | ✅ | ✅ | ✅ | - |
 
+Branch-name patterns for the rulesets: `refs/heads/RS*` and `refs/heads/RP*`. Tags named like a release
+branch (`RP01122026`) are allowed but must be pushed as `refs/tags/...` to avoid ambiguous refs.
+
 Why "merge commit only": squash and rebase create new SHAs, which breaks the binding between a UAT approval
 and the commits that reach Production. The release proof would (correctly) report them as unattributed.
+Exception: a squash-merge into `test` creates a Test-only copy; the proof recognises a copy whose patch equals
+an approved feature's net change and reports it as `SQUASH_DEPLOYMENT` (warning) instead of blocking.
 
 ### Required status checks
 
@@ -75,10 +83,11 @@ JSON
 ```
 
 Repeat for `stage` (`required_approving_review_count: 1`) and `test` (1 approval, PR checks only).
-For `release/**` use `deletion` + `non_fast_forward` plus a push restriction (ruleset `update` rule with the
-`release-managers` team as the only bypass actor): release managers assemble release branches by pushing
-`--no-ff` merges of approved SHAs, `Release Validation` runs on every push, and the PR into `stage`/`main`
-cannot merge until it passes. For `feature/**` create a ruleset with
+For `RS*` and `RP*` (one ruleset with both patterns) use `deletion` + `non_fast_forward` plus a push
+restriction (ruleset `update` rule with the `release-managers` team as the only bypass actor): release managers
+assemble release branches by pushing `--no-ff` merges of selected/approved SHAs, `Release Validation` runs on
+every push, and the PR into `stage`/`main` cannot merge until it passes. Add a `creation` rule with the same
+bypass so only release managers can create branches with these names. For `feature/**` create a ruleset with
 `non_fast_forward` (no force push) only. Optionally add a `pull_request` rule with 0 approvals if your teams
 work exclusively through PRs into feature branches; then the PR Validation checks can be required there too.
 

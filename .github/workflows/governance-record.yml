@@ -1,0 +1,95 @@
+# Governance Record - the central place to record a manual governance decision (Task 7).
+#
+# Recovery steps, release rebuilds and incident notes used to be appended to audit/out/manual.jsonl in the
+# release manager's clone, where no other clone, CI or the auditor could see them. They are recorded here
+# instead: the actor is the authenticated GitHub user, the code is the default branch's, and the event goes
+# into the hash-chained audit artifact that Audit Publish consolidates (400-day retention).
+#
+#   gh workflow run governance-record.yml --ref main -f action=RECOVERY_COMPLETED -f release_id=RP01122026 \
+#      -f details='{"incident":"<merge sha>","cleanup":"REVERTED_WITH_CONFLICT","rebuilt":"<new sha>"}'
+name: Governance Record
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Governance event
+        required: true
+        type: choice
+        options: [RECOVERY_COMPLETED, RECOVERY_APPROVED, RELEASE_REBUILT, INCIDENT_NOTE, EXCEPTION_APPROVED]
+      release_id:
+        description: Release id (RSDDMMYYYY or RPDDMMYYYY[-SUFFIX])
+        required: true
+        type: string
+      feature:
+        description: Feature id (optional)
+        required: false
+        type: string
+      result:
+        description: Result
+        required: false
+        default: INFO
+        type: choice
+        options: [INFO, APPROVED, COMPLETED, BLOCKED]
+      details:
+        description: Details as a JSON object
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: governance-record
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Configure required reviewers on this environment (docs/branch-protection.md) so a record needs a second person.
+    environment: governance-records
+    steps:
+      - name: Only from the default branch
+        if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        run: |
+          echo "::error::Governance records must be dispatched from the default branch (trusted workflow and scripts)"
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Record event
+        env:
+          ACTION: ${{ inputs.action }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          FEATURE: ${{ inputs.feature }}
+          RESULT: ${{ inputs.result }}
+          DETAILS: ${{ inputs.details }}
+          AUDIT_DIR: audit/out
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_ID" =~ ^R[SP][0-9]{8}(-[A-Z0-9]+)?$ ]] || { echo "::error::invalid release_id"; exit 1; }
+          # Inputs are passed as data (env), never interpolated into the script; details must be a JSON object.
+          details="$(python -c 'import json,os,sys; d=json.loads(os.environ["DETAILS"]); assert isinstance(d,dict), "details must be a JSON object"; d["recorded_via"]="governance-record"; d["source_run"]=os.environ["GITHUB_RUN_ID"]; print(json.dumps(d))')"
+          mkdir -p "$AUDIT_DIR"
+          args=(--append "$AUDIT_DIR/governance-record.jsonl" --action "$ACTION" --result "$RESULT"
+                --release-id "$RELEASE_ID" --details "$details")
+          [ -n "$FEATURE" ] && args+=(--feature "$FEATURE")
+          python scripts/create_audit_report.py "${args[@]}"
+          {
+            echo "## Governance record"
+            echo "- action: $ACTION ($RESULT), release: $RELEASE_ID"
+            echo "- recorded by: $GITHUB_ACTOR (run $GITHUB_RUN_ID)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audit-governance-record-${{ github.run_id }}-${{ github.run_attempt }}
+          path: audit/out/
+          if-no-files-found: error
+          retention-days: 400

@@ -34,6 +34,7 @@ SCHEMA_DIR = REPO_ROOT / "schemas"
 DATA_DIR = REPO_ROOT / "release-data"
 DEFAULT_MANIFEST = DATA_DIR / "release-manifest.yaml"
 DEFAULT_REGISTRY = DATA_DIR / "uat-registry.json"
+DEFAULT_APPROVERS = DATA_DIR / "uat-approvers.json"
 MANIFEST_SCHEMA = SCHEMA_DIR / "release-manifest.schema.json"
 REGISTRY_SCHEMA = SCHEMA_DIR / "uat-registry.schema.json"
 
@@ -276,6 +277,58 @@ def write_step_summary(markdown: str) -> None:
 # --------------------------------------------------------------------------- #
 # Read-only git wrapper
 # --------------------------------------------------------------------------- #
+# Error code -> runbook entry (docs/operations-runbook.md) and the first safe action. Blocked reports and audit
+# events carry this, so whoever sees the block also sees the documented recovery.
+RECOVERY_RUNBOOK: dict[str, tuple[str, str]] = {
+    "FORBIDDEN_BRANCH_FLOW": ("RB-01", "close the PR; shared branches are never merged into feature or release branches"),
+    "TEST_MERGE_DETECTED": ("RB-02", "not pushed: backup branch, then reset --keep <merge-sha>^1; pushed: rebuild from the last approved commit"),
+    "TEST_ARTIFACTS_PRESENT": ("RB-02", "rebuild the branch from the last approved commit"),
+    "TEST_ONLY_COMMITS": ("RB-02", "rebuild the branch from the last approved commit"),
+    "TEST_SQUASH_DETECTED": ("RB-02", "rebuild the branch from the last approved commit"),
+    "TEST_MERGE_MESSAGE": ("RB-02", "check the merge; rebuild if it brought in a shared branch"),
+    "REJECTED_CONTENT_INCLUDED": ("RB-03", "rebuild the release branch from approved commits only"),
+    "TEST_ARTIFACTS_INCLUDED": ("RB-03", "rebuild the release branch from approved commits only"),
+    "UNATTRIBUTED_COMMITS": ("RB-03", "rebuild the release branch from approved commits only"),
+    "MANUAL_MERGE_RESOLUTION": ("RB-03", "resolve the conflict in the feature branch, re-test, rebuild the release"),
+    "CONTAMINATED_APPROVAL": ("RB-04", "revoke the approval, rebuild the feature from its last clean commit, re-run UAT"),
+    "TEST_MERGE_IN_APPROVED": ("RB-04", "revoke the approval, rebuild the feature from its last clean commit, re-run UAT"),
+    "CHERRY_PICKED_FORBIDDEN_CHANGE": ("RB-05", "drop the copied commit and rebuild"),
+    "FOREIGN_CHANGE_COPIED": ("RB-05", "rebuild the feature from its last clean commit (no test merge, no rebase over it) and re-run UAT"),
+    "UNTRACEABLE_COMMITS": ("RB-15", "remove the commit or give it a feature, PR, UAT approval and authorised approver"),
+    "TRACEABILITY": ("RB-15", "complete the missing link named in the traceability report"),
+    "CERT_STALE": ("RB-14", "let the gate run again on the new release head"),
+    "CERT_TAMPERED": ("RB-14", "security event: keep the artifact, re-run the gate from a fresh run"),
+    "UNTESTED_APPROVAL": ("RB-11", "deploy the approved commit to Stage via an RS branch and re-run UAT"),
+}
+
+
+def recovery_for(messages: Sequence[str]) -> list[dict[str, str]]:
+    """Distinct recovery steps for error messages of the form '[PREFIX/]CODE: text'."""
+    seen: dict[str, dict[str, str]] = {}
+    for message in messages:
+        code = message.split(":", 1)[0].split("/")[-1].strip()
+        if code in RECOVERY_RUNBOOK and code not in seen:
+            runbook, action = RECOVERY_RUNBOOK[code]
+            seen[code] = {"code": code, "runbook": runbook, "action": action,
+                          "see": f"docs/operations-runbook.md#{runbook.lower()}"}
+    return list(seen.values())
+
+
+# Environment variables that redirect what git reads (repository, objects, refs, history, diff programs).
+UNSAFE_GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_NAMESPACE",
+                  "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS",
+                  "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_NO_REPLACE_OBJECTS", "GIT_GRAFT_FILE")
+
+
+def safe_git_env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items()
+           if k not in UNSAFE_GIT_ENV and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    env["GIT_GRAFT_FILE"] = os.devnull
+    return env
+
+
 class GitRepo:
     """Read-only access to a git repository.
 
@@ -287,18 +340,46 @@ class GitRepo:
     READ_ONLY_COMMANDS = frozenset({
         "rev-parse", "rev-list", "merge-base", "cat-file", "log",
         "for-each-ref", "patch-id", "diff-tree", "symbolic-ref",
+        "ls-remote",                      # reads the central server's refs (check_clone_state.py); never writes
     })
 
     def __init__(self, path: Path | str = ".") -> None:
         self.path = Path(path).resolve()
+        self._central_refs: bool | None = None
+
+    @property
+    def central_refs(self) -> bool:
+        """True when the clone has an `origin` remote: short branch names then resolve ONLY to origin/<name>.
+
+        Every clone (developer A, developer B, release manager, fresh CI clone) must reach the same verdict, so a
+        local branch that was never pushed - or that differs from the server - must never count as `test`,
+        `stage`, an RS* Stage deployment or a release. Explicit refs (refs/heads/x) and SHAs still work.
+        A repository without a remote (local sandbox) keeps the local fallback."""
+        if self._central_refs is None:
+            proc = self._run(["config", "--get", "remote.origin.url"], check=False)
+            self._central_refs = proc.returncode == 0 and bool(proc.stdout.strip())
+        return self._central_refs
+
+    # `git config` can write; only these reading forms are allowed (used by check_hooks.py).
+    READ_ONLY_CONFIG_FLAGS = frozenset({"--get", "--get-all", "--show-origin", "--show-scope", "--path"})
 
     def _run(self, args: Sequence[str], input_text: str | None = None, check: bool = True) -> subprocess.CompletedProcess:
-        if not args or args[0] not in self.READ_ONLY_COMMANDS:
+        if args and args[0] == "config":
+            flags = [a for a in args[1:] if a.startswith("-")]
+            if not flags or not set(flags) <= self.READ_ONLY_CONFIG_FLAGS or not {"--get", "--get-all"} & set(flags):
+                raise GovernanceError(f"refusing git config without a read-only form: {list(args)}")
+        elif not args or args[0] not in self.READ_ONLY_COMMANDS:
             raise GovernanceError(f"refusing non read-only git command: {args[:1]}")
-        cmd = ["git", "-C", str(self.path), "-c", "core.quotepath=off", "-c", "log.showSignature=false", *args]
+        # Task 9 - local metadata tampering: the history the tools judge must be the real object graph.
+        #   --no-replace-objects   ignore refs/replace/* (git replace can hide a test merge)
+        #   GIT_GRAFT_FILE         ignore .git/info/grafts (same effect, older mechanism)
+        #   core.fsmonitor=false   never run a repository-configured program
+        #   scrubbed GIT_* env     no redirection of the repository, objects, refs or shallow file
+        cmd = ["git", "--no-replace-objects", "-C", str(self.path), "-c", "core.quotepath=off",
+               "-c", "log.showSignature=false", "-c", "core.fsmonitor=false", *args]
         try:
             proc = subprocess.run(cmd, input=input_text, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", check=False)
+                                  encoding="utf-8", errors="replace", check=False, env=safe_git_env())
         except FileNotFoundError as exc:
             raise GovernanceError("git executable not found on PATH") from exc
         if check and proc.returncode != 0:
@@ -318,11 +399,26 @@ class GitRepo:
     def resolve(self, ref: str | None) -> str | None:
         if not ref:
             return None
+        if self.central_refs and _is_short_branch_name(ref):
+            # Task 7: a short branch name means the CENTRAL branch (origin/<name>) in every clone. A local branch
+            # of that name may be unpushed or diverged and must not change the verdict; one that exists only
+            # locally does not resolve at all. Pass refs/heads/<name> to mean the local branch explicitly.
+            if self._ref_exists(f"refs/remotes/origin/{ref}"):
+                ref = f"refs/remotes/origin/{ref}"
+            elif self._ref_exists(f"refs/heads/{ref}"):
+                return None
         proc = self._run(["rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"], check=False)
         sha = proc.stdout.strip()
         return sha if proc.returncode == 0 and SHA_RE.match(sha) else None
 
+    def _ref_exists(self, full_ref: str) -> bool:
+        return self._run(["rev-parse", "--verify", "--quiet", full_ref], check=False).returncode == 0
+
     def resolve_first(self, candidates: Iterable[str]) -> tuple[str | None, str | None]:
+        candidates = list(candidates)
+        if self.central_refs and any(c.startswith("refs/remotes/origin/") for c in candidates):
+            # Expanded short name (ref_candidates): only the central, remote-tracking form counts.
+            candidates = [c for c in candidates if c.startswith("refs/remotes/origin/")]
         for candidate in candidates:
             sha = self.resolve(candidate)
             if sha:
@@ -374,6 +470,9 @@ class GitRepo:
     def subject(self, sha: str) -> str:
         return self._run(["log", "-1", "--format=%s", sha]).stdout.strip()
 
+    def message(self, sha: str) -> str:
+        return self._run(["log", "-1", "--format=%B", sha]).stdout
+
     def patch_ids(self, shas: Sequence[str]) -> dict[str, str]:
         """Map commit -> stable patch-id (content fingerprint, survives cherry-pick)."""
         if not shas:
@@ -390,6 +489,18 @@ class GitRepo:
             if len(parts) == 2:
                 result[parts[1]] = parts[0]
         return result
+
+    def net_patch_id(self, base: str, sha: str) -> str | None:
+        """patch-id of the combined change of `sha` since its merge-base with `base`
+        (what a squash merge of that commit would contain)."""
+        mb = self._run(["merge-base", base, sha], check=False).stdout.strip()
+        if not mb:
+            return None
+        diff = self._run(["diff-tree", "-p", "--no-color", "--no-ext-diff", "--no-textconv", mb, sha]).stdout
+        if not diff.strip():
+            return None
+        out = self._run(["patch-id", "--stable"], input_text=diff).stdout.split()
+        return out[0] if out else None
 
     def changed_paths(self, sha: str) -> list[str]:
         """Paths changed by a (non-merge) commit relative to its parent."""
@@ -414,8 +525,56 @@ class GitRepo:
         return proc.stdout.strip() or None
 
 
+def is_pattern(name: str) -> bool:
+    return any(ch in name for ch in "*?[")
+
+
+def expand_branches(repo: "GitRepo", names: Sequence[str], *, exclude: Iterable[str] = ()) -> tuple[
+        list[tuple[str, str]], list[str]]:
+    """Resolve branch names and glob patterns (e.g. RS*) to (ref, sha) pairs.
+
+    Plain names must resolve (origin first, then local); unresolvable names are returned in the
+    second list so the caller can fail closed. Patterns match remote-tracking and local branches
+    and may legitimately match nothing. Branches named in `exclude` (short names) are skipped,
+    e.g. the release branch being validated, which must not count as foreign to itself.
+    """
+    import fnmatch
+    excluded = {e for e in exclude if e}
+    resolved: dict[str, tuple[str, str]] = {}
+    missing: list[str] = []
+    all_refs: dict[str, str] | None = None
+    for name in names:
+        if is_pattern(name):
+            if all_refs is None:
+                all_refs = repo.refs(["refs/remotes/origin/"] if repo.central_refs else
+                                     ["refs/remotes/origin/", "refs/heads/"])
+            for ref, sha in sorted(all_refs.items()):
+                short = ref.removeprefix("refs/remotes/origin/").removeprefix("refs/heads/")
+                if short == "HEAD" or short in excluded or not fnmatch.fnmatchcase(short, name):
+                    continue
+                if ref.startswith("refs/remotes/origin/") or short not in resolved:
+                    resolved[short] = (ref, sha)
+            continue
+        if name in excluded:
+            continue
+        ref, sha = repo.resolve_first(ref_candidates(name))
+        if sha:
+            resolved[name] = (ref, sha)
+        else:
+            missing.append(name)
+    return list(resolved.values()), missing
+
+
+def _is_short_branch_name(ref: str) -> bool:
+    """`test`, `RS19112026`, `feature/x` - not a SHA, full ref, origin/ ref, HEAD or revision expression."""
+    return not (SHA_RE.match(ref) or ref.startswith(("refs/", "origin/")) or ref == "HEAD"
+                or any(ch in ref for ch in "~^:@{ "))
+
+
 def ref_candidates(branch: str) -> list[str]:
-    """Remote-tracking ref first (authoritative in CI / fresh clones), then local."""
+    """Remote-tracking ref first (authoritative in CI / fresh clones), then local.
+
+    GitRepo.resolve_first drops the local forms when the clone has an origin remote (central_refs)."""
     if branch.startswith(("refs/", "origin/")) or SHA_RE.match(branch):
         return [branch]
     return [f"refs/remotes/origin/{branch}", f"refs/heads/{branch}", branch]

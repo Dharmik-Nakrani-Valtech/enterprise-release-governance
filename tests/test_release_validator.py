@@ -34,7 +34,7 @@ def validate(repo, mpath, rpath, release_ref, audit=None, **kw):
 def test_valid_release_is_approved_and_proof_holds(scenario, write_data):
     repo, s = scenario
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    report = validate(repo, mpath, rpath, f"release/{RELEASE_ID}")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}")
     assert report["status"] == "APPROVED", report["errors"]
     proof = report["verification"]["proof"]
     assert proof["holds"] is True
@@ -46,7 +46,7 @@ def test_scenario_a_contaminated_release_is_blocked(scenario, write_data):
     """PAYMENT passed, REPORTING failed, test was merged into feature/payment."""
     repo, s = scenario
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    report = validate(repo, mpath, rpath, f"release/{RELEASE_ID}-BAD")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}-BAD")
     assert report["status"] == "BLOCKED"
     found = codes(report["errors"])
     assert {"REJECTED_CONTENT_INCLUDED", "TEST_ARTIFACTS_INCLUDED", "UNATTRIBUTED_COMMITS"} <= found
@@ -90,7 +90,7 @@ def test_scenario_a_detection_by_message_without_test_ref(scenario, tmp_path):
 def test_branch_policy_blocks_test_into_feature():
     assert check_branch_pair("feature/payment", "test")[0].code == "FORBIDDEN_BRANCH_FLOW"
     assert check_branch_pair("main", "feature/payment")[0].code == "FORBIDDEN_BRANCH_FLOW"
-    assert check_branch_pair("main", "release/RP-2026-12-01") == []
+    assert check_branch_pair("main", "RP01122026") == []
     assert check_branch_pair("test", "feature/payment") == []
     assert check_branch_pair("feature/payment", "main") == []
     assert check_branch_pair("feature/payment", "feature/payment/api") == []
@@ -131,38 +131,38 @@ def test_registry_failed_feature_is_auto_rejected(scenario, write_data):
     """Even if the release manager forgets to list REPORTING as rejected it stays forbidden."""
     repo, s = scenario
     mpath, rpath = write_data(make_manifest(rejected=[]), make_registry(s))
-    report = validate(repo, mpath, rpath, f"release/{RELEASE_ID}-BAD")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}-BAD")
     assert "REJECTED_CONTENT_INCLUDED" in codes(report["errors"])
     assert any(w.startswith("AUTO_REJECTED") for w in report["warnings"])
 
 
 def test_missing_approved_feature_blocks(scenario, write_data):
     repo, s = scenario
-    repo.switch("release/partial", "main")
+    repo.switch("RP01122026-PARTIAL", "main")
     repo.merge(s["P2"], "Release: merge PAYMENT only")
     repo.switch("main")
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    report = validate(repo, mpath, rpath, "release/partial")
+    report = validate(repo, mpath, rpath, "RP01122026-PARTIAL")
     assert "MISSING_APPROVED_FEATURE" in codes(report["errors"])
 
 
 def test_direct_commit_on_release_branch_is_unattributed(scenario, write_data):
     repo, s = scenario
-    repo.switch(f"release/{RELEASE_ID}")
+    repo.switch(f"{RELEASE_ID}")
     repo.commit("hack.py", "x\n", "quick fix directly on release branch")
     repo.switch("main")
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    report = validate(repo, mpath, rpath, f"release/{RELEASE_ID}")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}")
     assert "UNATTRIBUTED_COMMITS" in codes(report["errors"])
 
 
 def test_manifest_commit_on_release_branch_is_governance_not_unattributed(scenario, write_data):
     repo, s = scenario
-    repo.switch(f"release/{RELEASE_ID}")
-    gov = repo.commit("release-data/release-manifest.yaml", "release_id: RP-2026-12-01\n", "Release manifest")
+    repo.switch(f"{RELEASE_ID}")
+    gov = repo.commit("release-data/release-manifest.yaml", "release_id: RP01122026\n", "Release manifest")
     repo.switch("main")
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    report = validate(repo, mpath, rpath, f"release/{RELEASE_ID}")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}")
     assert report["status"] == "APPROVED", report["errors"]
     assert report["verification"]["governance_commits"][0]["sha"] == gov
     assert report["verification"]["proof"]["holds"] is True
@@ -170,7 +170,7 @@ def test_manifest_commit_on_release_branch_is_governance_not_unattributed(scenar
 
 def test_mixed_governance_and_code_commit_is_unattributed(scenario, write_data):
     repo, s = scenario
-    repo.switch(f"release/{RELEASE_ID}")
+    repo.switch(f"{RELEASE_ID}")
     (repo.path / "release-data").mkdir(exist_ok=True)
     (repo.path / "release-data" / "release-manifest.yaml").write_text("x: 1\n", encoding="utf-8")
     (repo.path / "payment.py").write_text("smuggled\n", encoding="utf-8")
@@ -178,7 +178,7 @@ def test_mixed_governance_and_code_commit_is_unattributed(scenario, write_data):
     repo.git("commit", "-q", "-m", "manifest + smuggled code")
     repo.switch("main")
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    report = validate(repo, mpath, rpath, f"release/{RELEASE_ID}")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}")
     assert "UNATTRIBUTED_COMMITS" in codes(report["errors"])
 
 
@@ -187,20 +187,20 @@ def test_cherry_picked_rejected_change_is_detected(scenario, write_data):
     repo.switch("feature/payment-sneaky", s["P2"])
     repo.git("cherry-pick", s["R1"])
     sneaky = repo.head()
-    repo.switch("release/sneaky", "main")
+    repo.switch("RP01122026-SNEAKY", "main")
     repo.merge(sneaky, "Release: merge PAYMENT")
     repo.merge(s["C1"], "Release: merge CUSTOMER")
     repo.switch("main")
     registry = make_registry(s, payment_sha=sneaky)
     mpath, rpath = write_data(make_manifest(), registry)
-    report = validate(repo, mpath, rpath, "release/sneaky")
+    report = validate(repo, mpath, rpath, "RP01122026-SNEAKY")
     assert "CHERRY_PICKED_FORBIDDEN_CHANGE" in codes(report["errors"])
 
 
 def test_missing_integration_ref_fails_closed(scenario, write_data):
     repo, s = scenario
     mpath, rpath = write_data(make_manifest(integration_branches=["test", "does-not-exist"]), make_registry(s))
-    report = validate(repo, mpath, rpath, f"release/{RELEASE_ID}")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}")
     assert report["status"] == "BLOCKED"
     assert any("does-not-exist" in e for e in report["errors"])
 
@@ -215,9 +215,9 @@ def test_scenario_b_fresh_clone_without_local_metadata(scenario, write_data, tmp
     assert not (clone / ".git" / "release-governance").exists()  # no local hook metadata
     mpath, rpath = write_data(make_manifest(), make_registry(s))
     good = run_release_validation(mpath, rpath, verify_git=True, repo_path=clone,
-                                  release_ref=f"origin/release/{RELEASE_ID}")
+                                  release_ref=f"origin/{RELEASE_ID}")
     bad = run_release_validation(mpath, rpath, verify_git=True, repo_path=clone,
-                                 release_ref=f"origin/release/{RELEASE_ID}-BAD")
+                                 release_ref=f"origin/{RELEASE_ID}-BAD")
     assert good["status"] == "APPROVED", good["errors"]
     assert good["verification"]["base_ref"] == "refs/remotes/origin/main"
     assert bad["status"] == "BLOCKED"
@@ -231,7 +231,7 @@ def test_shallow_clone_is_rejected(scenario, write_data, tmp_path):
              cwd=tmp_path)
     mpath, rpath = write_data(make_manifest(), make_registry(s))
     report = run_release_validation(mpath, rpath, verify_git=True, repo_path=clone,
-                                    release_ref=f"origin/release/{RELEASE_ID}")
+                                    release_ref=f"origin/{RELEASE_ID}")
     assert report["status"] == "BLOCKED"
 
 
@@ -249,14 +249,14 @@ def test_scenario_c_revert_cleanup_is_still_blocked_then_recovered(scenario, wri
               "commit_sha": reverted, "status": "PASSED", "timestamp": "2026-11-26T10:00:00Z",
               "approver": {"id": "uat.lead.a", "name": "UAT Lead", "role": "UAT Lead"},
               "evidence": [{"type": "sign-off", "uri": "https://evidence.example.com/UAT-0004"}]}]
-    repo.switch("release/cleanup", "main")
+    repo.switch("RP01122026-CLEANUP", "main")
     repo.merge(reverted, "Release: merge PAYMENT 2.4.0")
     repo.merge(s["C1"], "Release: merge CUSTOMER")
     repo.switch("main")
     approved = [{"id": "PAYMENT", "version": "2.4.0"}, {"id": "CUSTOMER", "version": "1.8.0"}]
     mpath, rpath = write_data(make_manifest(approved=approved), make_registry(s, extra=extra))
     audit = AuditLogger(tmp_path / "audit" / "scenario-c.jsonl", required=True)
-    blocked = validate(repo, mpath, rpath, "release/cleanup", audit=audit)
+    blocked = validate(repo, mpath, rpath, "RP01122026-CLEANUP", audit=audit)
     assert blocked["status"] == "BLOCKED"
     assert {"CONTAMINATED_APPROVAL", "TEST_MERGE_IN_APPROVED"} <= codes(blocked["errors"])
     assert any(e["action"] == "RELEASE_BLOCKED" for e in audit.events)
@@ -265,7 +265,12 @@ def test_scenario_c_revert_cleanup_is_still_blocked_then_recovered(scenario, wri
     repo.switch("feature/payment-v2", s["P2"])
     repo.git("cherry-pick", s["P3"])
     clean = repo.head()
-    repo.switch("release/recovered", "main")
+    # The rebuilt commit goes through Stage again for UAT (new stage release), then into Production.
+    repo.switch("RS26112026", "main")
+    repo.merge(clean, "Stage release: merge PAYMENT 2.4.1")
+    repo.switch("stage")
+    repo.merge("RS26112026", "Merge branch 'RS26112026' into stage")
+    repo.switch("RP01122026-RECOVERED", "main")
     repo.merge(clean, "Release: merge PAYMENT 2.4.1")
     repo.merge(s["C1"], "Release: merge CUSTOMER")
     repo.switch("main")
@@ -274,7 +279,7 @@ def test_scenario_c_revert_cleanup_is_still_blocked_then_recovered(scenario, wri
                   "evidence": [{"type": "sign-off", "uri": "https://evidence.example.com/UAT-0005"}]})
     approved = [{"id": "PAYMENT", "version": "2.4.1"}, {"id": "CUSTOMER", "version": "1.8.0"}]
     mpath, rpath = write_data(make_manifest(approved=approved), make_registry(s, extra=extra))
-    recovered = validate(repo, mpath, rpath, "release/recovered", audit=audit)
+    recovered = validate(repo, mpath, rpath, "RP01122026-RECOVERED", audit=audit)
     assert recovered["status"] == "APPROVED", recovered["errors"]
     assert not verify_chain([json.loads(l) for l in (tmp_path / "audit" / "scenario-c.jsonl").read_text().splitlines()])
 
@@ -291,7 +296,7 @@ def test_scenario_d_hooks_removed_ci_still_blocks(scenario, write_data, tmp_path
     out = tmp_path / "gate.json"
     proc = subprocess.run([sys.executable, str(SCRIPTS / "validate_release.py"), "--manifest", str(mpath),
                            "--registry", str(rpath), "--verify-git", "--repo", str(repo.path),
-                           "--base-ref", "main", "--release-ref", f"release/{RELEASE_ID}-BAD",
+                           "--base-ref", "main", "--release-ref", f"{RELEASE_ID}-BAD",
                            "--audit-file", str(tmp_path / "gate.jsonl"), "--audit-required",
                            "--output", str(out)], capture_output=True, text=True)
     assert proc.returncode == 1, proc.stdout + proc.stderr
@@ -309,7 +314,7 @@ def test_audit_report_and_tamper_detection(scenario, write_data, tmp_path):
     repo, s = scenario
     log = tmp_path / "audit" / "run.jsonl"
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    validate(repo, mpath, rpath, f"release/{RELEASE_ID}-BAD", audit=AuditLogger(log, required=True))
+    validate(repo, mpath, rpath, f"{RELEASE_ID}-BAD", audit=AuditLogger(log, required=True))
     report = build_report([log], RELEASE_ID)
     assert report["summary"]["integrity_ok"] and report["summary"]["final_decision"] == "BLOCKED"
     event = report["events"][0]
@@ -333,12 +338,12 @@ def test_traceability_complete_and_incomplete(scenario, write_data):
     repo, s = scenario
     mpath, rpath = write_data(make_manifest(), make_registry(s))
     git = GitRepo(repo.path)
-    ok = build_traceability(mpath, rpath, git, f"release/{RELEASE_ID}",
+    ok = build_traceability(mpath, rpath, git, f"{RELEASE_ID}",
                             deployment={"id": "dep-1", "environment": "production"})
     assert ok["valid"], ok["errors"]
     chain = ok["chains"][0]
     assert chain["approver"]["id"] == "uat.lead.a" and chain["pull_requests"][0]["number"] == 101
-    no_deploy = build_traceability(mpath, rpath, git, f"release/{RELEASE_ID}")
+    no_deploy = build_traceability(mpath, rpath, git, f"{RELEASE_ID}")
     assert not no_deploy["valid"]
     wrong_commit = build_traceability(mpath, rpath, git, "main", deployment={"id": "dep-1"})
     assert any("feature_in_production_commit" in e for e in wrong_commit["errors"])

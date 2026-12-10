@@ -16,7 +16,7 @@ def sample() -> dict:
 def test_sample_manifest_is_valid():
     result, manifest = validate_manifest_data(sample())
     assert result.valid, result.errors
-    assert manifest["release_id"] == "RP-2026-12-01"
+    assert manifest["release_id"] == "RP01122026"
 
 
 def test_short_form_features_are_normalised():
@@ -30,7 +30,7 @@ def test_short_form_features_are_normalised():
 
 def test_corrupt_yaml(tmp_path):
     path = tmp_path / "release-manifest.yaml"
-    path.write_text("release_id: RP-2026-12-01\napproved_features: [PAYMENT\n", encoding="utf-8")
+    path.write_text("release_id: RP01122026\napproved_features: [PAYMENT\n", encoding="utf-8")
     result, manifest = load_and_validate_manifest(path)
     assert manifest is None and any(e.startswith("LOAD:") for e in result.errors)
     assert main(["--manifest", str(path)]) == 2
@@ -45,7 +45,7 @@ def test_empty_and_missing_manifest(tmp_path):
 
 def test_duplicate_yaml_key_is_conflicting_data(tmp_path):
     path = tmp_path / "dup.yaml"
-    path.write_text(yaml.safe_dump(sample(), sort_keys=False) + "release_id: RP-2026-12-02\n", encoding="utf-8")
+    path.write_text(yaml.safe_dump(sample(), sort_keys=False) + "release_id: RP02122026\n", encoding="utf-8")
     result, _ = load_and_validate_manifest(path)
     assert any("duplicate key" in e for e in result.errors)
 

@@ -1,0 +1,28 @@
+%% Hook health and validation framework (docs/hook-framework.md) - developer safety only
+flowchart TD
+    subgraph REPO["Repository (committed)"]
+        HK[".githooks/pre-push<br/>.githooks/post-merge<br/>version header 3"]
+        HA[".githooks/_hook_audit.sh<br/>audit helper"]
+        LK[".githooks/hooks.lock.json<br/>version + sha256 per file"]
+    end
+    subgraph CLONE["Developer clone"]
+        CFG["core.hooksPath (local config)"]
+        RUN["hook execution"]
+        LOG[".git/release-governance/hook-audit.jsonl<br/>timestamp · hook · result · user · git_branch"]
+    end
+    CHK["check_hooks.py"]
+    CI["PR Validation<br/>check_hooks.py --verify-lock"]
+
+    HK --> RUN
+    HA --> RUN
+    RUN -->|EXIT trap, every run| LOG
+    CHK -->|registration| CFG
+    CHK -->|"health: exists · executable · checksum · not corrupted · version"| HK
+    CHK -->|"expected versions: origin/main lock first"| LK
+    CHK -->|"--self-test: temp repo + bare remote, push must be blocked"| RUN
+    CHK -->|own audit record| LOG
+    CI -->|"lock == committed hooks"| LK
+    CHK --> RES{"HEALTHY ?"}
+    RES -->|no| FIX["Finding + remedy<br/>RB-07"]
+    RES -->|yes| OKH[Developer safety net active]
+    LOG -. "never production evidence" .-> NOTE["Production decisions: central CI only"]
