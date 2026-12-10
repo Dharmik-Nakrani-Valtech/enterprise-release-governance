@@ -15,7 +15,7 @@ Creates, under --path (default: ../governance-demo):
     tools/      presenter helpers: explain_report.py, tamper_audit.py
 
 Git history in app/ follows the client process (main -> feature/* -> test for QA; main + selected
-features -> RS-YYYY-MM-DD -> stage for UAT; main + UAT-approved features -> RP-YYYY-MM-DD -> main):
+features -> RSDDMMYYYY -> stage for UAT; main + UAT-approved features -> RPDDMMYYYY -> main):
 
     main:               c0
     feature/payment:    c0 - P1 - P2 (UAT PASSED @P2) - M_bad (test merged in!) - P3
@@ -24,15 +24,15 @@ features -> RS-YYYY-MM-DD -> stage for UAT; main + UAT-approved features -> RP-Y
     feature/inventory:  c0 - I1      (team B, on Stage, UAT PENDING)
     feature/search:     c0 - S1      (team C, never deployed, no UAT yet)
     test:               c0 - Mp - Mc - Mr - Mi - T1 (temporary debug code)
-    RS-2026-11-19:      main + P2 + C1 + R2 + stage manifest      Stage release 1 (UAT of 3 features)
-    RS-2026-11-23:      main + I1 (manifest in data/, see note)   Stage release 2 (team B)
-    stage:              main + RS-2026-11-19 + RS-2026-11-23
+    RS19112026:      main + P2 + C1 + R2 + stage manifest      Stage release 1 (UAT of 3 features)
+    RS23112026:      main + I1 (manifest in data/, see note)   Stage release 2 (team B)
+    stage:              main + RS19112026 + RS23112026
     feature/payment-reverted:  feature/payment + revert of M_bad      (Scenario C)
-    RP-2026-12-01              main + approved P2 + approved C1        (correct)
-    RP-2026-12-01-BAD          main + feature/payment HEAD + C1        (contaminated)
-    RP-2026-12-01-C            main + payment-reverted tip + C1        (Scenario C)
-    RP-2026-12-01-PENDING      main + P2 + C1 + I1 (pending UAT)       (must be blocked)
-    production-sim             main + RP-2026-12-01                    (simulated production merge)
+    RP01122026              main + approved P2 + approved C1        (correct)
+    RP01122026-BAD          main + feature/payment HEAD + C1        (contaminated)
+    RP01122026-C            main + payment-reverted tip + C1        (Scenario C)
+    RP01122026-PENDING      main + P2 + C1 + I1 (pending UAT)       (must be blocked)
+    production-sim             main + RP01122026                    (simulated production merge)
 
 The script never deletes anything: it refuses to run if --path already exists.
 It only uses demo identities (example.com) and touches nothing outside --path.
@@ -50,11 +50,11 @@ from pathlib import Path
 
 import yaml
 
-RELEASE_ID = "RP-2026-12-01"
-STAGE_ID = "RS-2026-11-19"
-STAGE_ID_2 = "RS-2026-11-23"
-SHARED = {"integration_branches": ["test", "stage"], "integration_branch_patterns": ["RS-*"],
-          "uat_branches": ["stage", "RS-*"], "strict_merges": True}
+RELEASE_ID = "RP01122026"
+STAGE_ID = "RS19112026"
+STAGE_ID_2 = "RS23112026"
+SHARED = {"integration_branches": ["test", "stage"], "integration_branch_patterns": ["RS*"],
+          "uat_branches": ["stage", "RS*"], "strict_merges": True}
 GOV_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -199,7 +199,7 @@ def build_repo(app: Path, data: Path) -> dict[str, str]:
     s["rs1"] = add_release_data(r, data, "manifest-stage.yaml", "uat-registry-stage.json")
     # KNOWN PROCESS ISSUE: a second RS branch that also commits release-data/ conflicts with the first one
     # on stage (one manifest file per repository). Resolving it would need stage -> RS, which is forbidden.
-    # Here RS-2026-11-23 carries code only; validate it with --manifest ../data/manifest-stage-2.yaml.
+    # Here RS23112026 carries code only; validate it with --manifest ../data/manifest-stage-2.yaml.
     # Design options: docs/governance-enhancements.md, "Release records on shared branches".
     r.switch(STAGE_ID_2, "main")
     s["rs2"] = r.merge(s["I1"], "Stage release: merge INVENTORY 0.9.0")
@@ -365,7 +365,7 @@ def write_data(data: Path, s: dict[str, str]) -> None:
         [PAYMENT, CUSTOMER, {"id": "SEARCH", "version": "1.0.0", "branch": "feature/search", "pull_requests": [104]}],
         [REPORTING_REJ]))
     (data / "manifest-corrupt.yaml").write_text(
-        "schema_version: '1.0'\nrelease_id: RP-2026-12-01\napproved_features:\n  - id: PAYMENT\n    version: 2.3.0\n"
+        "schema_version: '1.0'\nrelease_id: RP01122026\napproved_features:\n  - id: PAYMENT\n    version: 2.3.0\n"
         "  - id: CUSTOMER\n   version: [1.8.0\n", encoding="utf-8")
     (data / "uat-registry-corrupt.json").write_text(json.dumps(registry(base), indent=2)[:600], encoding="utf-8")
     edited = json.loads(json.dumps(base))

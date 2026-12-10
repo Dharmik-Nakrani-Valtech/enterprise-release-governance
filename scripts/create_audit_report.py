@@ -4,12 +4,12 @@
 Usage:
     # consolidate all event files produced by a workflow run
     python scripts/create_audit_report.py --input audit/out --output audit/out/audit-report.json \
-        [--release-id RP-2026-12-01] [--require-events]
+        [--release-id RP01122026] [--require-events]
 
     # record a manual governance action (e.g. an approved recovery)
     # In CI only; elsewhere use the Governance Record workflow (or --local-draft for a non-evidence draft)
     python scripts/create_audit_report.py --append audit/out/manual.jsonl --action RECOVERY_APPROVED \
-        --result INFO --release-id RP-2026-12-01 --feature PAYMENT --details '{"ticket":"CHG-1"}'
+        --result INFO --release-id RP01122026 --feature PAYMENT --details '{"ticket":"CHG-1"}'
 
 Each report event contains: timestamp, user, feature, version, approval, release, action, result.
 The report records a per-file integrity verdict; a broken hash chain fails the run (exit 3).

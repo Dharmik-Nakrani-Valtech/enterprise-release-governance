@@ -23,8 +23,8 @@
     },
     "release_id": {
       "type": "string",
-      "pattern": "^R[SP]-[0-9]{4}-[0-9]{2}-[0-9]{2}(-[A-Z0-9]+)?$",
-      "description": "Release identifier and branch name: RS-YYYY-MM-DD[-SUFFIX] for Stage (UAT), RP-YYYY-MM-DD[-SUFFIX] for Production"
+      "pattern": "^R[SP][0-9]{8}(-[A-Z0-9]+)?$",
+      "description": "Release identifier and branch name: RSDDMMYYYY[-SUFFIX] for Stage (UAT), RPDDMMYYYY[-SUFFIX] for Production"
     },
     "title": {
       "type": "string",
@@ -43,8 +43,8 @@
     },
     "release_branch": {
       "type": "string",
-      "pattern": "^R[SP]-[0-9]{4}-[0-9]{2}-[0-9]{2}(-[A-Z0-9]+)?$",
-      "description": "Branch the release is assembled on; must equal release_id (RS-* -> stage, RP-* -> main)"
+      "pattern": "^R[SP][0-9]{8}(-[A-Z0-9]+)?$",
+      "description": "Branch the release is assembled on; must equal release_id (RS* -> stage, RP* -> main)"
     },
     "integration_branches": {
       "type": "array",
@@ -61,14 +61,14 @@
     },
     "integration_branch_patterns": {
       "type": "array",
-      "description": "Glob patterns for shared branches that come and go, e.g. the Stage release branches RS-*. The release branch itself is never treated as foreign.",
+      "description": "Glob patterns for shared branches that come and go, e.g. the Stage release branches RS*. The release branch itself is never treated as foreign.",
       "items": {
         "type": "string",
         "pattern": "^[A-Za-z0-9._/*?-]+$"
       },
       "uniqueItems": true,
       "default": [
-        "RS-*"
+        "RS*"
       ]
     },
     "uat_branches": {
@@ -81,7 +81,7 @@
       "uniqueItems": true,
       "default": [
         "stage",
-        "RS-*"
+        "RS*"
       ]
     },
     "change_ticket": {
@@ -154,7 +154,7 @@
         ],
         "properties": {
           "release_id": {
-            "pattern": "^RP-"
+            "pattern": "^RP[0-9]"
           }
         }
       }
@@ -170,7 +170,7 @@
       "then": {
         "properties": {
           "release_id": {
-            "pattern": "^RS-"
+            "pattern": "^RS[0-9]"
           }
         }
       }

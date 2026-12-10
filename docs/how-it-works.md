@@ -1,7 +1,8 @@
 # How Release Governance Works
 
 A short overview for everyone involved in releases. Technical detail is in
-[final-proposal.md](final-proposal.md) and the other documents in this folder.
+[final-proposal.md](final-proposal.md) and the other documents in this folder. Slides:
+`Release-Governance-Overview.pptx`. Live demo: [demo-guide.md](demo-guide.md).
 
 ## The problem it solves
 
@@ -17,9 +18,9 @@ Without a check, all of it could reach Production under the approval of one feat
 flowchart LR
     M[main] --> F[feature/*]
     F -->|QA| T[test]
-    F -->|selected features| RS[RS-YYYY-MM-DD]
+    F -->|selected features| RS[RSDDMMYYYY]
     RS -->|UAT| S[stage]
-    F -->|UAT-approved features| RP[RP-YYYY-MM-DD]
+    F -->|UAT-approved features| RP[RPDDMMYYYY]
     RP -->|Production| M
 ```
 
@@ -27,8 +28,28 @@ flowchart LR
 |---|---|---|
 | Develop | `main` → `feature/*` | A developer builds a feature |
 | QA | `feature/*` → `test` | The feature is tested together with other teams' work |
-| UAT | `main` + selected features → `RS-YYYY-MM-DD` → `stage` | The business tests on Stage and approves or rejects each feature |
-| Production | `main` + approved features → `RP-YYYY-MM-DD` → `main` | Only approved features are released |
+| UAT | `main` + selected features → `RSDDMMYYYY` → `stage` | The business tests on Stage and approves or rejects each feature |
+| Production | `main` + approved features → `RPDDMMYYYY` → `main` | Only approved features are released |
+
+## How a change travels to Production
+
+```mermaid
+flowchart LR
+    D["1. Develop<br/>feature branch from main"] --> Q["2. QA<br/>tested together on test"]
+    Q --> U["3. UAT on Stage<br/>pass or fail recorded per commit"]
+    U --> B["4. Build release<br/>RP branch + manifest"]
+    B --> G{"GitHub check<br/>every commit passed UAT?"}
+    G -->|yes| A["5. Approve<br/>named reviewer"]
+    A --> P["6. Production<br/>only approved code"]
+    P --> E["7. Evidence<br/>who approved what + audit log"]
+    G -->|no| X["Blocked<br/>reason + fix step; rebuild and check again"]
+    X -.-> B
+    ACC["Accident: test merged into a feature"] -.->|"hook warns early (optional)"| D
+    ACC -.->|"skipped? still caught"| G
+```
+
+Every release passes one automatic gate in GitHub. If the answer is "no", the release cannot merge, whether or
+not the developer's hook ran. Source: [diagrams/client-flow.mmd](../diagrams/client-flow.mmd).
 
 ## How it protects Production
 
@@ -41,7 +62,7 @@ the approval no longer matches it.
 The release manager lists which features are in the release and which are rejected.
 
 **3. GitHub checks every release automatically.**
-Before an `RP-*` branch can merge into `main`, GitHub Actions checks every commit in the release. Each commit
+Before an `RP*` branch can merge into `main`, GitHub Actions checks every commit in the release. Each commit
 must belong to a feature version that passed UAT. The release is **blocked** if it contains:
 - a feature that failed or has not passed UAT;
 - commits that came from `test` or `stage`;
@@ -71,7 +92,7 @@ Hooks are only an early warning. Production is protected by the GitHub checks, w
 |---|---|
 | Developer | Works on `feature/*`; updates from `main` only, never from `test` |
 | UAT lead | Records each pass or fail decision in the UAT registry, with evidence |
-| Release manager | Builds `RS-*` and `RP-*` branches from approved features; maintains the release manifest |
+| Release manager | Builds `RS*` and `RP*` branches from approved features; maintains the release manifest |
 | Production reviewer | Approves the deployment to Production |
 | Security | Owns the list of approvers and the governance scripts |
 

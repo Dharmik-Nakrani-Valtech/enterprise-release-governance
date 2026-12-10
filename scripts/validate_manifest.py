@@ -41,8 +41,8 @@ def normalize_manifest(data: dict[str, Any]) -> dict[str, Any]:
     result["approved_features"] = normalize_features(data.get("approved_features"))
     result["rejected_features"] = normalize_features(data.get("rejected_features"))
     result.setdefault("integration_branches", ["test", "stage"])
-    result.setdefault("integration_branch_patterns", ["RS-*"])
-    result.setdefault("uat_branches", ["stage", "RS-*"])
+    result.setdefault("integration_branch_patterns", ["RS*"])
+    result.setdefault("uat_branches", ["stage", "RS*"])
     result.setdefault("strict_merges", True)
     return result
 
@@ -79,7 +79,7 @@ def validate_manifest_data(raw: Any, schema_path: Path = MANIFEST_SCHEMA) -> tup
     release_id = manifest.get("release_id")
     if release_id and manifest.get("release_branch") and manifest["release_branch"] != release_id:
         result.error(f"NAMING: release_branch '{manifest['release_branch']}' must equal release_id '{release_id}' "
-                     "(Stage releases are branch RS-YYYY-MM-DD, Production releases RP-YYYY-MM-DD)")
+                     "(Stage releases are branch RSDDMMYYYY, Production releases RPDDMMYYYY)")
     if manifest.get("release_branch") and manifest["release_branch"] in integration:
         result.error("CONFLICT: release_branch cannot be listed as an integration branch")
     if manifest.get("strict_merges") is False:

@@ -3,7 +3,7 @@
 > **Production Release = Approved Feature Versions − Rejected Features − Foreign Test Artifacts**
 
 This document covers the design, the pseudo logic and the implementation of the check that proves the equation
-above for every Stage (RS-*) and Production (RP-*) release. The check runs centrally in GitHub Actions and
+above for every Stage (RS*) and Production (RP*) release. The check runs centrally in GitHub Actions and
 needs no developer hooks.
 
 | Part | File |
@@ -31,7 +31,7 @@ Each term of the equation is also turned into an exact commit set:
 |---|---|---|
 | Approved Feature Versions | **A** = ⋃ rev-list(approved SHA of f) − B | UAT registry: latest `PASSED` decision per feature, pinned SHA |
 | Rejected Features | **F** = rev-list(rejected tips) − B − approved SHAs, + *contamination* | registry `FAILED` / `REVOKED` / `PENDING`, manifest `rejected_features`, branch tips |
-| Foreign Test Artifacts | **T** = merges on the first-parent chain of each shared branch (test, stage, RS-*) + direct commits on those branches that belong to no known feature | the shared branches themselves |
+| Foreign Test Artifacts | **T** = merges on the first-parent chain of each shared branch (test, stage, RS*) + direct commits on those branches that belong to no known feature | the shared branches themselves |
 | Allowed | **Allowed** = A − F − T | computed |
 
 *Contamination* means commits on a rejected feature's own first-parent chain that appear inside an approved
@@ -64,7 +64,7 @@ So the equation, as it is enforced, is:
 | 5 | R − Allowed − M − G = ∅ | `UNATTRIBUTED_COMMITS` |
 | 6 | no release commit has the patch-id of a commit in F or of a test-only direct commit | `CHERRY_PICKED_FORBIDDEN_CHANGE` |
 | 7 | no approved feature contains a shared-branch merge or squash, recognised by its message (this still works after test was reset) | `TEST_MERGE_IN_APPROVED` |
-| 8 | production only: every approved SHA was deployed to Stage (merged into RS-* or stage) | `UNTESTED_APPROVAL` |
+| 8 | production only: every approved SHA was deployed to Stage (merged into RS* or stage) | `UNTESTED_APPROVAL` |
 | 9 | no assembly merge adds content beyond its parents | `MANUAL_MERGE_RESOLUTION` |
 | 10 | no release commit is a copy (rebase or cherry-pick, same patch-id) of a commit that a merge into a shared branch attributes to a branch not approved for this release | `FOREIGN_CHANGE_COPIED` |
 
@@ -86,7 +86,7 @@ justifies it:
   "base_sha": "…", "release_sha": "…",
   "approved":   [{"feature_id": "PAYMENT", "version": "2.3.0", "commit_sha": "…"}],
   "rejected":   {"REPORTING": ["…"]},
-  "integration": {"origin/test": "…", "origin/stage": "…", "origin/RS-2026-11-19": "…"},
+  "integration": {"origin/test": "…", "origin/stage": "…", "origin/RS19112026": "…"},
   "governance_files": ["release-data/release-manifest.yaml", "…"],
   "release_digest": "sha256 over the sorted SHAs of R",
   "counts":  {"APPROVED": 3, "ASSEMBLY_MERGE": 2, "GOVERNANCE": 0, "REJECTED": 0, "TEST_ARTIFACT": 0, "UNATTRIBUTED": 0},
@@ -165,7 +165,7 @@ for f in approved:
     if A[f] ∩ T                               : error TEST_MERGE_IN_APPROVED, record incident
     if A[f] has merge/squash message of shared : error TEST_MERGE_IN_APPROVED, record incident
 if production:
-    for f in approved: f.sha must be a merged parent on stage/RS-*   else error UNTESTED_APPROVAL
+    for f in approved: f.sha must be a merged parent on stage/RS*   else error UNTESTED_APPROVAL
 
 Allowed = Aall - F - T
 R = rev_list(release) - B
@@ -236,7 +236,7 @@ test:              c0 - Mp - Mc - Mr - T1 (temporary debug config)
   ```bash
   git fetch --all --prune --unshallow 2>/dev/null || git fetch --all --prune
   python scripts/verify_release_certificate.py --repo . \
-      --certificate production-gate-validation.json --expect-release-ref origin/RP-2026-12-01
+      --certificate production-gate-validation.json --expect-release-ref origin/RP01122026
   ```
 
   Exit code 0 means verified, 1 means failed (the error codes are listed in the script's header),

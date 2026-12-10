@@ -16,7 +16,7 @@ Diagram: [diagrams/hook-framework.mmd](../diagrams/hook-framework.mmd).
 
 | Hook | When | Behaviour |
 |---|---|---|
-| `pre-push` | before a push | Blocks a push that carries a merge or squash of `test`, `stage` or `RS-*` into a feature, RS or RP branch, and direct pushes to protected branches. Prints a safe recovery: a backup branch, then `git reset --keep <merge-sha>^1`, never a force push |
+| `pre-push` | before a push | Blocks a push that carries a merge or squash of `test`, `stage` or `RS*` into a feature, RS or RP branch, and direct pushes to protected branches. Prints a safe recovery: a backup branch, then `git reset --keep <merge-sha>^1`, never a force push |
 | `post-merge` | after a local merge | Warns immediately when a shared branch was merged into a guarded branch, with the exact commit to reset to. Never blocks (exit 0) |
 
 Both use the Python detector when it is available and fall back to pure shell otherwise.

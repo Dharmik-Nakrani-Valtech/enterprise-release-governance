@@ -7,7 +7,7 @@ git primitives and the SHAs recorded in the certificate. A release manager or au
 full clone, with no hooks, no GitHub access and no UAT registry:
 
     python scripts/verify_release_certificate.py --repo . \
-        --certificate audit/out/production-gate-validation.json --expect-release-ref origin/RP-2026-12-01
+        --certificate audit/out/production-gate-validation.json --expect-release-ref origin/RP01122026
 
 Checks (each failure is an error code; exit 1 if any):
 

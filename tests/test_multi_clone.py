@@ -40,7 +40,7 @@ def add_local_noise(clones, s):
     """What real clones look like: unpushed and diverged local branches with governed names."""
     a, b, rm = clones["dev_a"], clones["dev_b"], clones["release_manager"]
     a.switch("test", "origin/main")                                  # local test that differs from origin/test
-    a.switch("RS-2099-01-01", "origin/main")                         # never-pushed "Stage release" of REPORTING
+    a.switch("RS01012099", "origin/main")                         # never-pushed "Stage release" of REPORTING
     a.merge(s["R2"], "Stage release: merge REPORTING")
     a.switch("main")
     b.switch(RELEASE_ID, f"origin/{RELEASE_ID}")                     # local RP with an extra, unpushed commit
@@ -67,16 +67,16 @@ def test_unpushed_stage_deployment_is_not_uat_evidence(cluster, write_data):
     _, clones, s = cluster
     registry = make_registry(s, extra=[entry("UAT-0009", "PAYMENT", "2.4.0", "feature/payment", s["P4"], "PASSED",
                                              "2026-11-27T10:00:00Z")])
-    manifest = make_manifest(release_branch="RP-2026-12-02", release_id="RP-2026-12-02", approved=[
+    manifest = make_manifest(release_branch="RP02122026", release_id="RP02122026", approved=[
         {"id": "PAYMENT", "version": "2.4.0", "branch": "feature/payment"},
         {"id": "CUSTOMER", "version": "1.8.0", "branch": "feature/customer"}])
     mpath, rpath = write_data(manifest, registry)
     rm = clones["release_manager"]
-    rm.switch("RS-2026-12-05", "origin/main")                      # "deployed to Stage" - but only in this clone
+    rm.switch("RS05122026", "origin/main")                      # "deployed to Stage" - but only in this clone
     rm.merge(s["P4"], "Stage release: merge PAYMENT 2.4.0")
     rm.switch("main")
     for name in ("release_manager", "fresh"):
-        report = validate(clones[name], mpath, rpath, "RP-2026-12-02")
+        report = validate(clones[name], mpath, rpath, "RP02122026")
         assert report["status"] == "BLOCKED" and "GIT/UNTESTED_APPROVAL" in {e.split(":")[0] for e in report["errors"]}
 
 
@@ -100,7 +100,7 @@ def test_clone_that_missed_a_push_is_stale_until_it_fetches(cluster):
     b.switch("feature/new-search", "origin/main")
     b.commit("search.py", "v1\n", "SEARCH: start")
     b.git("push", "-q", "origin", "feature/new-search")
-    b.git("push", "-q", "origin", "--delete", "RS-2026-11-19")
+    b.git("push", "-q", "origin", "--delete", "RS19112026")
     stale = check_clone_state(GitRepo(a.path))
     assert not stale["consistent"] and {"STALE_REF", "REF_NOT_FETCHED", "PRUNABLE_REF"} <= codes(stale)
     assert stale["central_state_digest"] != stale["remote_state_digest"]

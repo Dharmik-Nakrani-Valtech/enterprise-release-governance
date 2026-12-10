@@ -4,8 +4,8 @@
 # Release governance post-merge hook (DEVELOPER SAFETY CONTROL - not a governance control)
 #
 # Runs after a local merge/pull. If the current branch is a feature, bugfix,
-# hotfix, RS-* or RP-* branch and the merge brought in a shared branch (test,
-# stage or an RS-* Stage release branch) it prints a loud warning with safe
+# hotfix, RS* or RP* branch and the merge brought in a shared branch (test,
+# stage or an RS* Stage release branch) it prints a loud warning with safe
 # recovery steps.
 #
 # post-merge cannot undo anything and is never authoritative; GitHub Actions
@@ -16,7 +16,7 @@
 # Every run appends one record to .git/release-governance/hook-audit.jsonl.
 # -----------------------------------------------------------------------------
 set -u
-set -f   # no pathname expansion: RS-* is a branch pattern, not a file glob
+set -f   # no pathname expansion: RS* is a branch pattern, not a file glob
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 for _rg_lib in "$(dirname "$0")/_hook_audit.sh" "$repo_root/.githooks/_hook_audit.sh"; do
@@ -28,11 +28,11 @@ rg_hook_begin post-merge
 
 branch="$(git symbolic-ref --short -q HEAD || true)"
 case "$branch" in
-  feature/*|bugfix/*|hotfix/*|RS-*|RP-*) ;;
+  feature/*|bugfix/*|hotfix/*|RS*|RP*) ;;
   *) RG_RESULT=SKIPPED; exit 0 ;;
 esac
 
-integration_branches="${RELEASE_GOVERNANCE_INTEGRATION_BRANCHES:-test stage RS-*}"
+integration_branches="${RELEASE_GOVERNANCE_INTEGRATION_BRANCHES:-test stage RS*}"
 detector="$repo_root/scripts/detect_test_merge.py"
 
 python_bin=""

@@ -1,16 +1,16 @@
 """Shared fixtures: builds real git repositories reproducing the governance scenarios.
 
-Topology created by `scenario` (client process: QA on test, UAT on Stage via RS-*):
+Topology created by `scenario` (client process: QA on test, UAT on Stage via RS*):
 
     main:              c0
     feature/payment:   c0 - P1 - P2 (UAT PASSED @P2) - M_bad(test merged in!) - P3
     feature/customer:  c0 - C1      (UAT PASSED @C1)
     feature/reporting: c0 - R1 - R2 (UAT FAILED @R2)
     test:              c0 - Mp(payment@P2) - Mc(customer) - Mr(reporting) - T1(temp debug)   QA
-    RS-2026-11-19:     c0 - merge P2 - merge C1 - merge R2       Stage release (selected features)
-    stage:             c0 - merge RS-2026-11-19                    UAT happens here
-    RP-2026-12-01      : c0 - merge P2 - merge C1            (correct Production release)
-    RP-2026-12-01-BAD  : c0 - merge payment HEAD - merge C1  (contaminated)
+    RS19112026:     c0 - merge P2 - merge C1 - merge R2       Stage release (selected features)
+    stage:             c0 - merge RS19112026                    UAT happens here
+    RP01122026      : c0 - merge P2 - merge C1            (correct Production release)
+    RP01122026-BAD  : c0 - merge payment HEAD - merge C1  (contaminated)
 """
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ import yaml
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-RELEASE_ID = "RP-2026-12-01"
-STAGE_RELEASE_ID = "RS-2026-11-19"
+RELEASE_ID = "RP01122026"
+STAGE_RELEASE_ID = "RS19112026"
 
 
 class GitSandbox:
@@ -197,7 +197,7 @@ def cluster(scenario, tmp_path):
     seed.switch("feature/payment")
     seed.git("reset", "-q", "--hard", s["P2"])
     s["P4"] = seed.commit("payment.py", "v4\n", "PAYMENT: v2.4")
-    seed.switch("RP-2026-12-02", "main")
+    seed.switch("RP02122026", "main")
     seed.merge(s["P4"], "Release: merge PAYMENT 2.4.0")
     seed.merge(s["C1"], "Release: merge CUSTOMER 1.8.0")
     seed.switch("main")

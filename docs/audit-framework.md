@@ -22,7 +22,7 @@ fails. Implementation:
 
 ```json
 {"sequence": 7, "timestamp": "2026-12-01T10:15:02Z", "user": "<GITHUB_ACTOR>", "source": "validate_release",
- "action": "RELEASE_CONTENT_VERIFICATION", "result": "PASSED", "release": "RP-2026-12-01",
+ "action": "RELEASE_CONTENT_VERIFICATION", "result": "PASSED", "release": "RP01122026",
  "feature": null, "version": null, "approval": null,
  "details": {"proof": {...}, "certificate_counts": {...}}, "context": {"executor": "github-actions", "run_id": "...", "sha": "...", "ref": "...", "workflow": "..."},
  "prev_hash": "<hash of event 6>", "hash": "sha256(prev_hash + canonical(event))"}
@@ -61,7 +61,7 @@ ERROR), `user`, `git_branch`, `hook_version`, `mode`, `exit_code`, `details`.
 # consolidate and verify (what Audit Publish does)
 python scripts/create_audit_report.py --input audit/out --output audit/out/audit-report.json --require-events
 # record a manual decision (never a local file)
-gh workflow run governance-record.yml --ref main -f action=RECOVERY_COMPLETED -f release_id=RP-2026-12-01 \
+gh workflow run governance-record.yml --ref main -f action=RECOVERY_COMPLETED -f release_id=RP01122026 \
    -f details='{"incident":"<sha>","rebuilt":"<sha>"}'
 # fetch a run's evidence for an auditor
 gh run download <run-id> -n audit-report-<run-id>

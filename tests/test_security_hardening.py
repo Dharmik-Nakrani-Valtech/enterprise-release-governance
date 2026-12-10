@@ -45,15 +45,15 @@ def _hide_the_test_merge(repo, s, how):
 @pytest.mark.parametrize("how", ["replace", "graft"])
 def test_history_override_does_not_change_the_verdict(scenario, write_data, how):
     repo, s = scenario
-    deploy_to_stage(repo, "RS-2026-11-25", [s["P3"], s["C1"]])          # P3 approved after a real Stage run
-    repo.switch("RP-2026-12-03", "main"); repo.merge(s["P3"], "Release: PAYMENT"); repo.merge(s["C1"], "Release: CUSTOMER")
+    deploy_to_stage(repo, "RS25112026", [s["P3"], s["C1"]])          # P3 approved after a real Stage run
+    repo.switch("RP03122026", "main"); repo.merge(s["P3"], "Release: PAYMENT"); repo.merge(s["C1"], "Release: CUSTOMER")
     repo.switch("main")
-    data = write_data(make_manifest(release_branch="RP-2026-12-03", release_id="RP-2026-12-03"),
+    data = write_data(make_manifest(release_branch="RP03122026", release_id="RP03122026"),
                       make_registry(s, payment_sha=s["P3"]))
 
     def errors():
         r = run_release_validation(*data, verify_git=True, repo_path=repo.path, base_ref="main",
-                                   release_ref="RP-2026-12-03")
+                                   release_ref="RP03122026")
         return r["status"], sorted({e.split(":")[0] for e in r["errors"]})
 
     before = errors()

@@ -23,7 +23,7 @@ from test_governance_hardening import entry
 from validate_release import run_release_validation
 
 ROOT = Path(__file__).resolve().parent.parent
-SHARED = ["test", "stage", "RS-*"]
+SHARED = ["test", "stage", "RS*"]
 
 
 def codes(messages):
@@ -171,8 +171,8 @@ def test_scenario3_completed_cleanup_rebuild_and_re_uat_is_approved(scenario, wr
     repo.switch("feature/payment-v2", s["P2"])                     # last clean, approved commit
     repo.git("cherry-pick", s["P3"])                               # only the developer's own work
     rebuilt = repo.head()
-    repo.switch("RS-2026-11-26", "main"); repo.merge(rebuilt, "Stage release: merge PAYMENT 2.4.0")
-    repo.switch("stage"); repo.merge("RS-2026-11-26", "Merge branch 'RS-2026-11-26' into stage")
+    repo.switch("RS26112026", "main"); repo.merge(rebuilt, "Stage release: merge PAYMENT 2.4.0")
+    repo.switch("stage"); repo.merge("RS26112026", "Merge branch 'RS26112026' into stage")
     release_from(repo, s, f"{RELEASE_ID}-CLEAN", rebuilt)
     mpath, rpath = write_data(payment_manifest(branch="feature/payment-v2", release=f"{RELEASE_ID}-CLEAN"),
                               approve_payment(s, rebuilt, branch="feature/payment-v2"))
@@ -239,8 +239,8 @@ def test_scenario4_recovery_after_a_cleanup_conflict_is_approved(conflicted_clea
     repo.switch("feature/payment-v2", s["P2"])
     repo.git("cherry-pick", s["P3"])               # own work only; P4 patched the other team's file - left out
     rebuilt = repo.head()
-    repo.switch("RS-2026-11-27", "main"); repo.merge(rebuilt, "Stage release: merge PAYMENT 2.4.0")
-    repo.switch("stage"); repo.merge("RS-2026-11-27", "Merge branch 'RS-2026-11-27' into stage")
+    repo.switch("RS27112026", "main"); repo.merge(rebuilt, "Stage release: merge PAYMENT 2.4.0")
+    repo.switch("stage"); repo.merge("RS27112026", "Merge branch 'RS27112026' into stage")
     release_from(repo, s, f"{RELEASE_ID}-RECOVERED", rebuilt)
     mpath, rpath = write_data(payment_manifest(branch="feature/payment-v2", release=f"{RELEASE_ID}-RECOVERED"),
                               approve_payment(s, rebuilt, branch="feature/payment-v2"))

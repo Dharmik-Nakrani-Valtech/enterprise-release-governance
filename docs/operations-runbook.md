@@ -25,7 +25,7 @@ the report (`detect_test_merge.py --output`, `validate_release.py --output`):
 |---|---|
 | `merged_at`, `committed_at`, `detected_at` | when the merge was made / committed / found |
 | `merged_by`, `committed_by`, `detected_by` | who made the merge (commit author and committer) / which CI actor or hook user found it |
-| `branch`, `shared_branch` | the branch that received the merge, and `test` / `stage` / `RS-*` it came from |
+| `branch`, `shared_branch` | the branch that received the merge, and `test` / `stage` / `RS*` it came from |
 | `commit`, `shared_parent`, `subject` | the merge (or squash) commit and its shared-branch parent |
 | `cleanup.status` | `NOT_STARTED`, `REVERTED`, `REVERTED_WITH_CONFLICT` (see RB-04) |
 
@@ -53,7 +53,7 @@ git log --no-merges --format='%h %s' "$APPROVED"..origin/feature/payment ^origin
 git cherry-pick <own-commit-1> <own-commit-2>               # only the developer's own work
 git push -u origin feature/payment-v2
 ```
-Then: PR `feature/payment-v2 -> test` (QA), deploy to Stage through the next `RS-*` branch, UAT on Stage, new
+Then: PR `feature/payment-v2 -> test` (QA), deploy to Stage through the next `RS*` branch, UAT on Stage, new
 UAT entry (new version, new `commit_sha`, branch `feature/payment-v2`).
 Mark the old branch read-only via ruleset or rename it to `archive/feature-payment-contaminated`.
 
@@ -64,19 +64,19 @@ the approved SHA (see release-process.md §3); the contaminated tip is never use
 1. Read `audit/out/release-validation.json` → `verification.findings` (lists SHAs and subjects).
 2. Rebuild the release branch; never try to "clean" it with resets:
 ```bash
-git switch -c RP-2026-12-01-R2 origin/main          # suffix in upper case: RP-YYYY-MM-DD[-SUFFIX]
+git switch -c RP01122026-R2 origin/main          # suffix in upper case: RPDDMMYYYY[-SUFFIX]
 git merge --no-ff -m "Release: PAYMENT 2.3.0"  <approved sha>
 git merge --no-ff -m "Release: CUSTOMER 1.8.0" <approved sha>
-# set release_id AND release_branch in the manifest to RP-2026-12-01-R2 (they must be equal), commit it
+# set release_id AND release_branch in the manifest to RP01122026-R2 (they must be equal), commit it
 # (governance-only commit)
 python scripts/validate_release.py --verify-git --base-ref origin/main --release-ref HEAD --expected-target production
-git push -u origin RP-2026-12-01-R2
+git push -u origin RP01122026-R2
 ```
 3. Close the old PR, open a new one from the `-R2` branch. Record the action:
 ```bash
 # Central record (Task 7): never a local file - other clones, CI and the auditor must see it.
-gh workflow run governance-record.yml --ref main -f action=RELEASE_REBUILT -f release_id=RP-2026-12-01 \
-  -f details='{"old":"RP-2026-12-01","new":"RP-2026-12-01-R2","ticket":"CHG-20261201"}'
+gh workflow run governance-record.yml --ref main -f action=RELEASE_REBUILT -f release_id=RP01122026 \
+  -f details='{"old":"RP01122026","new":"RP01122026-R2","ticket":"CHG-20261201"}'
 ```
 
 ## RB-04 `CONTAMINATED_APPROVAL` / `TEST_MERGE_IN_APPROVED` (Scenario C - cleanup incomplete or conflicted)
@@ -96,11 +96,11 @@ clean commit. Steps (the same for all three statuses):
 2. Rebuild with RB-02 Case 2: branch from the last clean approved SHA and cherry-pick only the developer's own
    commits. Leave out commits that edited files from the shared branch (in a conflict cleanup, those are
    usually the reason for the conflict); redo that work on the clean branch if it is really needed.
-3. QA on `test`, deploy to Stage through an `RS-*` branch, new UAT run, new PASSED entry with the new SHA.
+3. QA on `test`, deploy to Stage through an `RS*` branch, new UAT run, new PASSED entry with the new SHA.
 4. Update the manifest (version, branch, `approval` block) and revalidate; `reverse_merges` must be empty.
 5. Record the recovery:
 ```bash
-gh workflow run governance-record.yml --ref main -f action=RECOVERY_COMPLETED -f release_id=RP-2026-12-01 \
+gh workflow run governance-record.yml --ref main -f action=RECOVERY_COMPLETED -f release_id=RP01122026 \
   -f details='{"incident":"<merge sha>","cleanup":"REVERTED_WITH_CONFLICT","rebuilt":"<new sha>"}'
 ```
 
@@ -165,7 +165,7 @@ In workflows ensure `actions/checkout` uses `fetch-depth: 0`.
 python scripts/check_clone_state.py --repo .     # CONSISTENT, or the findings with their fix
 git fetch --prune origin                          # STALE_REF / REF_NOT_FETCHED / PRUNABLE_REF
 ```
-Short branch names (`test`, `RS-*`, `RP-...`) always mean `origin/<name>`. Local branches with those names are
+Short branch names (`test`, `RS*`, `RP...`) always mean `origin/<name>`. Local branches with those names are
 ignored, so a local verdict can only differ if the clone is stale, or governance data or audit events exist only
 locally (`LOCAL_GOVERNANCE_DATA`, `LOCAL_AUDIT_EVENT`). Compare `central_state_digest` between two clones: equal means
 the same central state. See [multi-repository-support.md](multi-repository-support.md).
@@ -212,7 +212,7 @@ The independent re-check of the release proof failed. Never edit a certificate o
 ```bash
 gh run download <run-id> -n audit-production-gate-<run-id>-<attempt>      # the gate's report
 python scripts/verify_release_certificate.py --repo . --certificate production-gate-validation.json \
-    --expect-release-ref origin/RP-2026-12-01
+    --expect-release-ref origin/RP01122026
 ```
 
 ## RB-15 Production commit not traceable (`UNTRACEABLE_COMMITS`, `TRACEABILITY:`)
@@ -248,7 +248,7 @@ Run before trusting any local result; CI is unaffected (fresh clones).
 ```bash
 python scripts/detect_test_merge.py --base origin/main --head origin/feature/payment --head-branch feature/payment
 # exit 1: TEST_MERGE_DETECTED, TEST_ARTIFACTS_PRESENT, TEST_ONLY_COMMITS
-python scripts/validate_release.py --verify-git --base-ref origin/main --release-ref origin/RP-2026-12-01
+python scripts/validate_release.py --verify-git --base-ref origin/main --release-ref origin/RP01122026
 # exit 0 when assembled from approved SHAs - REPORTING proven absent
 ```
 
@@ -256,7 +256,7 @@ python scripts/validate_release.py --verify-git --base-ref origin/main --release
 ```bash
 git clone https://github.example.com/example-org/enterprise-app.git rm-clone && cd rm-clone
 pip install -r requirements.txt
-python scripts/validate_release.py --verify-git      # defaults resolve origin/main, origin/test, origin/stage, origin/RS-*
+python scripts/validate_release.py --verify-git      # defaults resolve origin/main, origin/test, origin/stage, origin/RS*
 ```
 No hooks, no `.git/release-governance`, no local branches required.
 

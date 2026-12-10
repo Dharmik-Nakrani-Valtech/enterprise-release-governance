@@ -23,8 +23,8 @@ Findings (ERROR = this clone may reach a different verdict than CI; fix before r
                                     governance tools ignore them; people reviewing history would not)
     LOCAL_AUDIT_EVENT      ERROR    a manual governance event (recovery, rebuild ...) exists only in a local file:
                                     record it with the Governance Record workflow
-    LOCAL_ONLY_BRANCH      WARNING  a local test/stage/RS-*/RP-* branch was never pushed - ignored by every tool
-    LOCAL_BRANCH_DIVERGES  WARNING  a local test/stage/RS-*/RP-*/main branch differs from origin - ignored
+    LOCAL_ONLY_BRANCH      WARNING  a local test/stage/RS*/RP* branch was never pushed - ignored by every tool
+    LOCAL_BRANCH_DIVERGES  WARNING  a local test/stage/RS*/RP*/main branch differs from origin - ignored
     ALTERNATE_OBJECTS      WARNING  objects/info/alternates borrows objects from another repository
     LOCAL_AUDIT_DRAFT      WARNING  a local draft event (--local-draft) - not evidence until recorded centrally
     FRESHNESS_UNVERIFIED   WARNING  --offline: server not contacted
@@ -56,8 +56,8 @@ from governance_common import (  # noqa: E402
 )
 
 ERROR, WARNING, INFO = "ERROR", "WARNING", "INFO"
-GOVERNED_BRANCHES = ("main", "test", "stage", "RS-*", "RP-*", "feature/*", "bugfix/*", "hotfix/*")
-SHARED_LOCAL_BRANCHES = ("main", "test", "stage", "RS-*", "RP-*")
+GOVERNED_BRANCHES = ("main", "test", "stage", "RS*", "RP*", "feature/*", "bugfix/*", "hotfix/*")
+SHARED_LOCAL_BRANCHES = ("main", "test", "stage", "RS*", "RP*")
 GOVERNANCE_DATA = ("release-data/release-manifest.yaml", "release-data/uat-registry.json",
                    "release-data/uat-approvers.json", ".githooks/hooks.lock.json")
 MANUAL_SOURCES = ("manual",)

@@ -1,25 +1,25 @@
-%% Release flow - client process: QA on test, UAT on stage (RS-*), Production via RP-*
+%% Release flow - client process: QA on test, UAT on stage (RS*), Production via RP*
 flowchart TD
     A[feature/* branch from main] --> B[PR feature/* -> test]
     B --> C{pr-validation}
     C -- fail --> X1[PR blocked]
     C -- pass --> D[Merge into test<br/>QA on the Test environment]
     D --> RS0["Record PENDING UAT entry<br/>feature · version · commit_sha"]
-    RS0 --> RS1["Release manager creates RS-YYYY-MM-DD<br/>from main and merges each<br/>SELECTED commit_sha with --no-ff"]
+    RS0 --> RS1["Release manager creates RSDDMMYYYY<br/>from main and merges each<br/>SELECTED commit_sha with --no-ff"]
     RS1 --> RS2{release-validation<br/>target stage · PENDING allowed<br/>FAILED / unrecorded blocked}
     RS2 -- fail --> X2[Stage release blocked + audit]
-    RS2 -- pass --> RS3[PR RS-* -> stage, deploy Stage]
+    RS2 -- pass --> RS3[PR RS* -> stage, deploy Stage]
     RS3 --> E[UAT on Stage]
     E --> F{UAT result}
     F -- PASSED --> G["UAT lead PR: append PASSED entry<br/>+ evidence"]
     F -- FAILED --> H[Append FAILED entry<br/>feature forbidden]
     G --> I{uat-validation<br/>schema · append-only · SoD · allow-list}
     H --> I
-    I --> J["Release manager creates RP-YYYY-MM-DD<br/>from main and merges each<br/>APPROVED commit_sha with --no-ff<br/>(never the RS branch or stage)"]
+    I --> J["Release manager creates RPDDMMYYYY<br/>from main and merges each<br/>APPROVED commit_sha with --no-ff<br/>(never the RS branch or stage)"]
     J --> K[Update release-manifest.yaml + registry pin]
     K --> M{release-validation<br/>commit-set proof · tested on Stage}
     M -- fail --> X3[Release blocked + audit]
-    M -- pass --> P[PR RP-* -> main<br/>2 approvals + CODEOWNERS]
+    M -- pass --> P[PR RP* -> main<br/>2 approvals + CODEOWNERS]
     P --> Q{production-gate<br/>trusted tooling from PR base}
     Q -- fail --> X4[Merge blocked + audit]
     Q -- pass --> R[Merge commit on main]

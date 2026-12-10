@@ -19,7 +19,7 @@ Every link must be present and consistent, otherwise the run fails (exit 1) and 
 
 Usage:
     python scripts/build_traceability.py --repo . --production-ref <sha|ref> [--base-ref <sha|ref>] \
-        [--release-ref origin/RP-2026-12-01] [--approvers release-data/uat-approvers.json] \
+        [--release-ref origin/RP01122026] [--approvers release-data/uat-approvers.json] \
         [--deployment-id 12345 --deployment-environment production --deployed-by alice \
          --deployment-url https://...] [--pre-deployment] \
         [--github-repository org/repo]   # online PR verification via GITHUB_TOKEN (read-only)

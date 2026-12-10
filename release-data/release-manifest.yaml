@@ -8,29 +8,29 @@
 # in which case version/commit are taken from the latest PASSED UAT registry entry.
 
 schema_version: "1.0"
-release_id: RP-2026-12-01
+release_id: RP01122026
 title: "December 2026 Production Release"
 target_environment: production
 base_branch: main
-# The Production release branch is named exactly like the release: RP-YYYY-MM-DD[-SUFFIX] -> main.
-# (Stage releases use RS-YYYY-MM-DD[-SUFFIX] -> stage with target_environment: stage.)
-release_branch: RP-2026-12-01
+# The Production release branch is named exactly like the release: RPDDMMYYYY[-SUFFIX] -> main.
+# (Stage releases use RSDDMMYYYY[-SUFFIX] -> stage with target_environment: stage.)
+release_branch: RP01122026
 # Shared branches whose own content must never reach Production.
 integration_branches:
   - test
   - stage
 integration_branch_patterns:
-  - RS-*
-# UAT happens on Stage: every approved commit must have been deployed through an RS-* branch.
+  - RS*
+# UAT happens on Stage: every approved commit must have been deployed through an RS* branch.
 uat_branches:
   - stage
-  - RS-*
+  - RS*
 change_ticket: CHG-20261201
 created_by: release.manager
 created_at: "2026-11-28T10:00:00Z"
 # Pin of the exact UAT registry revision this release was approved against.
 # Re-pin after any registry change:  shasum -a 256 release-data/uat-registry.json
-uat_registry_sha256: c404c94b890e02852bf2a026ec9a4819d6343293e4e6d404a62fd80cff0d8d6c
+uat_registry_sha256: 169e77839b6066427c9ef4f9ccf61af840e3a0149ad0595df864e15b4cf53dd9
 strict_merges: true
 
 approved_features:
@@ -59,10 +59,10 @@ rejected_features:
   - id: REPORTING
     version: "1.1.0"
     branch: feature/reporting
-    reason: "Failed UAT - export totals incorrect (DEF-881). Re-test planned for RP-2027-01-15."
+    reason: "Failed UAT - export totals incorrect (DEF-881). Re-test planned for RP15012027."
 
 notes: >
   PAYMENT 2.3.0 is released from its UAT-approved commit (deployed to Stage in an RS
-  release before the accidental test -> feature/payment merge on 2026-11-24). RP-2026-12-01
+  release before the accidental test -> feature/payment merge on 2026-11-24). RP01122026
   is assembled from main with `git merge --no-ff <approved commit_sha>`, never from branch
-  heads, never from test, stage or an RS-* branch.
+  heads, never from test, stage or an RS* branch.

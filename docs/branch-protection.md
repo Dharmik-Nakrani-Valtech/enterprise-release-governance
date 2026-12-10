@@ -7,10 +7,10 @@ Verify each setting is available on your GHES version.
 
 ## Summary
 
-Client process: `feature/* -> test` (QA), `RS-YYYY-MM-DD -> stage` (Stage release, UAT on Stage),
-`RP-YYYY-MM-DD -> main` (Production release).
+Client process: `feature/* -> test` (QA), `RSDDMMYYYY -> stage` (Stage release, UAT on Stage),
+`RPDDMMYYYY -> main` (Production release).
 
-| Setting | `main` | `stage` | `test` | `RS-*`, `RP-*` | `feature/*` |
+| Setting | `main` | `stage` | `test` | `RS*`, `RP*` | `feature/*` |
 |---|---|---|---|---|---|
 | Require pull request | ✅ | ✅ | ✅ | - (push restricted to release managers) | optional |
 | Required approvals | **2** | **1** | 1 | - | - |
@@ -20,14 +20,14 @@ Client process: `feature/* -> test` (QA), `RS-YYYY-MM-DD -> stage` (Stage releas
 | Required status checks | all (below) | release + PR checks | PR Validation | runs on push; enforced at the PR into `stage`/`main` | - (see below) |
 | Require branches up to date | ✅ | ✅ | - | - | - |
 | Block direct push | ✅ | ✅ | ✅ | everyone except `release-managers` | - |
-| Block force push | ✅ | ✅ | ✅ | ✅ (an `RS-*` branch is shared once on Stage) | ✅ (shared branches) |
+| Block force push | ✅ | ✅ | ✅ | ✅ (an `RS*` branch is shared once on Stage) | ✅ (shared branches) |
 | Block deletion | ✅ | ✅ | ✅ | ✅ | - |
 | Allowed merge methods | **merge commit** | merge commit | merge commit (squash tolerated, see below) | merge commit | any |
 | Require signed commits | recommended | recommended | - | recommended | - |
 | Include administrators / empty bypass list | ✅ | ✅ | ✅ | ✅ | - |
 
-Branch-name patterns for the rulesets: `refs/heads/RS-*` and `refs/heads/RP-*`. Tags named like a release
-branch (`RP-2026-12-01`) are allowed but must be pushed as `refs/tags/...` to avoid ambiguous refs.
+Branch-name patterns for the rulesets: `refs/heads/RS*` and `refs/heads/RP*`. Tags named like a release
+branch (`RP01122026`) are allowed but must be pushed as `refs/tags/...` to avoid ambiguous refs.
 
 Why "merge commit only": squash and rebase create new SHAs, which breaks the binding between a UAT approval
 and the commits that reach Production. The release proof would (correctly) report them as unattributed.
@@ -83,7 +83,7 @@ JSON
 ```
 
 Repeat for `stage` (`required_approving_review_count: 1`) and `test` (1 approval, PR checks only).
-For `RS-*` and `RP-*` (one ruleset with both patterns) use `deletion` + `non_fast_forward` plus a push
+For `RS*` and `RP*` (one ruleset with both patterns) use `deletion` + `non_fast_forward` plus a push
 restriction (ruleset `update` rule with the `release-managers` team as the only bypass actor): release managers
 assemble release branches by pushing `--no-ff` merges of selected/approved SHAs, `Release Validation` runs on
 every push, and the PR into `stage`/`main` cannot merge until it passes. Add a `creation` rule with the same

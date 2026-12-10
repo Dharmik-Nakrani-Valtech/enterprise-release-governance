@@ -21,7 +21,7 @@ from governance_common import GitRepo
 from verify_release_certificate import extract_certificate, verify_certificate
 from verify_release_contents import FeatureRef, certificate_digest, verify_release_contents
 
-INTEGRATION = ["test", "stage", "RS-2026-11-19"]
+INTEGRATION = ["test", "stage", "RS19112026"]
 
 
 def codes(messages):

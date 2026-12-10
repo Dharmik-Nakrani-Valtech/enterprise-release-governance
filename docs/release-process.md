@@ -8,18 +8,18 @@ Developer · UAT Lead · Release Manager · Production Approver (see [architectu
 ```
 main ──> feature/*                         development
 feature/* ──> test                         QA on the shared Test environment (all teams)
-main + selected features ──> RS-YYYY-MM-DD ──> stage      Stage release - UAT runs on Stage
-main + UAT-approved features ──> RP-YYYY-MM-DD ──> main   Production release
+main + selected features ──> RSDDMMYYYY ──> stage      Stage release - UAT runs on Stage
+main + UAT-approved features ──> RPDDMMYYYY ──> main   Production release
 ```
 
-Branch names are exact and top-level: `RS-2026-11-19`, `RP-2026-12-01`, with an optional upper-case suffix for
-a second release on the same day or a hotfix (`RP-2026-12-01-HF1`). `release_id` in the manifest equals the
-branch name. `test`, `stage` and every `RS-*` branch are **shared**: they contain other teams' work and are never
-merged into a feature, an `RS-*` or an `RP-*` branch.
+Branch names are exact and top-level: `RS19112026`, `RP01122026`, with an optional upper-case suffix for
+a second release on the same day or a hotfix (`RP01122026-HF1`). `release_id` in the manifest equals the
+branch name. `test`, `stage` and every `RS*` branch are **shared**: they contain other teams' work and are never
+merged into a feature, an `RS*` or an `RP*` branch.
 
 ## 1. Feature development
 1. Branch from `main`: `git switch -c feature/payment origin/main`.
-2. Keep current with `main` only: `git merge origin/main` (never `test`, `stage`, an `RS-*`/`RP-*` branch or
+2. Keep current with `main` only: `git merge origin/main` (never `test`, `stage`, an `RS*`/`RP*` branch or
    another feature).
 3. Open PR `feature/payment -> test`. `PR Validation` must pass. Merge with **merge commit** (a squash-merge
    into `test` is tolerated - reported as `SQUASH_DEPLOYMENT` - but loses the link from Test to the feature).
@@ -33,20 +33,20 @@ merged into a feature, an `RS-*` or an `RP-*` branch.
 
 ```bash
 git fetch --prune origin
-git switch -c RS-2026-11-19 origin/main
-git merge --no-ff -m "Stage release RS-2026-11-19: PAYMENT 2.3.0"  <commit_sha from the registry>
-git merge --no-ff -m "Stage release RS-2026-11-19: CUSTOMER 1.8.0" <commit_sha from the registry>
+git switch -c RS19112026 origin/main
+git merge --no-ff -m "Stage release RS19112026: PAYMENT 2.3.0"  <commit_sha from the registry>
+git merge --no-ff -m "Stage release RS19112026: CUSTOMER 1.8.0" <commit_sha from the registry>
 ```
 
-4. Manifest: `release_id: RS-2026-11-19`, `release_branch: RS-2026-11-19`, `target_environment: stage`, the
+4. Manifest: `release_id: RS19112026`, `release_branch: RS19112026`, `target_environment: stage`, the
    selected features under `approved_features` (decision `SELECTED_FOR_UAT`). Validate and push:
 
 ```bash
 python scripts/validate_release.py --verify-git --base-ref origin/main --release-ref HEAD --expected-target stage
-git push -u origin RS-2026-11-19
+git push -u origin RS19112026
 ```
 
-5. PR `RS-2026-11-19 -> stage` (1 approval). `Release Validation` and PR checks must pass. Deploy Stage.
+5. PR `RS19112026 -> stage` (1 approval). `Release Validation` and PR checks must pass. Deploy Stage.
 
 > **Known process issue - release records on shared branches.** The manifest and registry live in
 > `release-data/` on the release branch. A second RS branch that also commits `release-data/` conflicts with
@@ -89,18 +89,18 @@ Finding the Stage-tested SHA: `git log -1 --format=%H <RS merge commit>^2`.
 
 ## 4. Production release (Release Manager)
 1. Select only features reported `READY` by `check_feature_records.py`. A `PASSED` commit that never reached
-   `stage` or an `RS-*` branch is blocked as `UNTESTED_APPROVAL`; a newer commit than the one tested is
+   `stage` or an `RS*` branch is blocked as `UNTESTED_APPROVAL`; a newer commit than the one tested is
    `APPROVED_NOT_DEPLOYED_AS_IS` (warning: decide whether to re-run UAT).
 2. Assemble the RP branch from `main` with one `--no-ff` merge per **approved** commit. Never merge the RS
    branch or `stage` into the RP branch: they also carry the features that failed or are still pending.
 
 ```bash
-git switch -c RP-2026-12-01 origin/main
-git merge --no-ff -m "Release RP-2026-12-01: PAYMENT 2.3.0"  <approved commit_sha>
-git merge --no-ff -m "Release RP-2026-12-01: CUSTOMER 1.8.0" <approved commit_sha>
+git switch -c RP01122026 origin/main
+git merge --no-ff -m "Release RP01122026: PAYMENT 2.3.0"  <approved commit_sha>
+git merge --no-ff -m "Release RP01122026: CUSTOMER 1.8.0" <approved commit_sha>
 ```
 
-3. Manifest: `release_id`/`release_branch: RP-2026-12-01`, `target_environment: production`, approved and
+3. Manifest: `release_id`/`release_branch: RP01122026`, `target_environment: production`, approved and
    rejected features, `change_ticket`, `created_by` (= your GitHub login; the gate checks it against the PR
    author), `uat_registry_sha256` (pin of the registry the release was approved against), and per approved
    feature an `approval` block copied from the registry's latest decision (`uat_entry_id`, `approved_by`,
@@ -110,14 +110,14 @@ git merge --no-ff -m "Release RP-2026-12-01: CUSTOMER 1.8.0" <approved commit_sh
 ```bash
 python scripts/validate_release.py --verify-git --base-ref origin/main --release-ref HEAD \
   --expected-target production --require-registry-pin --require-approval-metadata
-git push -u origin RP-2026-12-01
+git push -u origin RP01122026
 ```
 
-4. PR `RP-2026-12-01 -> main` (2 approvals, CODEOWNERS). `Production Gate / gate` must pass.
+4. PR `RP01122026 -> main` (2 approvals, CODEOWNERS). `Production Gate / gate` must pass.
 5. Merge with **merge commit**. `Production Gate` re-runs on the push to `main`; the `deploy` job waits for the
    `production` environment approval, re-checks against the newest registry and deploys the exact verified SHA.
 6. Final traceability report and audit artifacts are published (`audit-publish`).
-7. Tag the release: `git tag -s RP-2026-12-01 <main sha> && git push origin refs/tags/RP-2026-12-01`
+7. Tag the release: `git tag -s RP01122026 <main sha> && git push origin refs/tags/RP01122026`
    (the tag has the branch's name: always push it with the full `refs/tags/` path).
 
 ### Merge conflicts during assembly
@@ -126,12 +126,12 @@ because `strict_merges` is on by default. Resolve conflicts *in the feature bran
 feature, redeploy to Test/Stage, re-run UAT) so the release merges stay mechanical.
 
 ## 5. After release
-- Delete merged `RS-*`/`RP-*` branches only after the audit artifact is archived (once an RS branch is merged,
+- Delete merged `RS*`/`RP*` branches only after the audit artifact is archived (once an RS branch is merged,
   `stage` keeps its history, which is what the gate uses as "tested on Stage").
 - Rejected features stay out until a new `PASSED` entry for a new version exists.
 
 ## Hotfix
 Hotfixes follow the same path at higher speed: `hotfix/<id>` from `main` → PR to `test` →
-`RS-YYYY-MM-DD-HF1` → `stage` → expedited UAT entry → `RP-YYYY-MM-DD-HF1` → `main`.
+`RSDDMMYYYY-HF1` → `stage` → expedited UAT entry → `RPDDMMYYYY-HF1` → `main`.
 The Stage step is not optional: the gate blocks a Production approval for a commit that never reached Stage
 (`UNTESTED_APPROVAL`). There is no bypass path to `main`; an emergency follows RB-09.

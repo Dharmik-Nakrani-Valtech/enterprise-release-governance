@@ -36,7 +36,7 @@
 | `git checkout -- .` / `git restore .` blindly | Discards local modifications | `git diff` → `git stash push -m ... -- <path>` → `git restore --source=<ref> -- <path>` | Scoped, reviewable and recoverable (`git stash list`) |
 | `git reset --keep ORIG_HEAD` (previous advice) | Not destructive, but `ORIG_HEAD` moves with every pull, rebase or reset: the reset can silently target the wrong commit | `git reset --keep <merge-sha>^1` after `git log -1 <merge-sha>` | The exact commit is named and checked first |
 | Branch deletion (`git branch -D`) of a local branch with a shared name | Loses unpushed commits | `git branch -m <name> wip/<name>` | Nothing is lost; the name no longer looks central |
-| Squash / rebase merges into `test`, `RS-*`, `RP-*`, `stage`, `main` | New SHAs break the approval binding | Merge commits only (ruleset `allowed_merge_methods`) | Commit identity preserved |
+| Squash / rebase merges into `test`, `RS*`, `RP*`, `stage`, `main` | New SHAs break the approval binding | Merge commits only (ruleset `allowed_merge_methods`) | Commit identity preserved |
 
 The governance scripts themselves cannot perform any of these: `GitRepo._run` rejects every sub-command outside
 `{rev-parse, rev-list, merge-base, cat-file, log, for-each-ref, patch-id, diff-tree, symbolic-ref, ls-remote}`, and

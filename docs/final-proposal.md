@@ -13,8 +13,8 @@ The client release process is:
 ```
 main ──► feature/*            development
 feature/* ──► test            QA, shared by all teams
-main + selected features ──► RS-YYYY-MM-DD ──► stage     Stage release; UAT runs on Stage
-main + UAT-approved features ──► RP-YYYY-MM-DD ──► main   Production release
+main + selected features ──► RSDDMMYYYY ──► stage     Stage release; UAT runs on Stage
+main + UAT-approved features ──► RPDDMMYYYY ──► main   Production release
 ```
 
 The controls that exist today:
@@ -109,7 +109,7 @@ controls:
 
 | # | Control | Type | Stops |
 |---|---|---|---|
-| 1 | Branch-flow policy in PR Validation (`test`/`stage`/`RS-*` never into `feature/*`, RS or RP) | Preventive | The reverse merge, at PR time |
+| 1 | Branch-flow policy in PR Validation (`test`/`stage`/`RS*` never into `feature/*`, RS or RP) | Preventive | The reverse merge, at PR time |
 | 2 | Reverse-merge incident records (when, who, branch, commit, cleanup status) | Detective | Silent reverse merges, also with no hooks installed |
 | 3 | Commit-bound, append-only UAT registry with an approver allow-list and segregation of duties | Preventive | Approvals for the wrong code, forged or self-granted approvals |
 | 4 | Release manifest with approval metadata, checked against the registry; registry pin | Preventive | Releasing something other than what was approved |
@@ -131,15 +131,15 @@ controls:
 sequenceDiagram
   participant Dev as Developer
   participant QA as test (QA)
-  participant RS as RS-* / stage (UAT)
+  participant RS as RS* / stage (UAT)
   participant UAT as UAT lead
   participant RM as Release manager
   participant Gate as Production Gate
   Dev->>QA: PR feature/* → test (PR Validation)
-  RM->>RS: RS-YYYY-MM-DD from main + selected feature SHAs (Release Validation)
+  RM->>RS: RSDDMMYYYY from main + selected feature SHAs (Release Validation)
   UAT->>UAT: test on Stage
   UAT->>RM: registry PR: PASSED / FAILED for (feature, version, SHA)
-  RM->>Gate: RP-YYYY-MM-DD from main + approved SHAs, manifest + pin
+  RM->>Gate: RPDDMMYYYY from main + approved SHAs, manifest + pin
   Gate->>Gate: data checks, proof, certificate re-check, traceability
   Gate-->>RM: APPROVED or BLOCKED (with runbook reference)
   Gate->>Gate: environment approval → re-validate → deploy → final traceability
@@ -148,9 +148,9 @@ sequenceDiagram
 | Step | Who | Control | Blocks on |
 |---|---|---|---|
 | 1. Develop on `feature/*`, PR into `test` | Developer | PR Validation, hooks (advisory) | Shared-branch content in the feature |
-| 2. Stage release `RS-YYYY-MM-DD` from selected SHAs → `stage` | Release manager | Release and Manifest Validation | Failed or unrecorded features, foreign content |
+| 2. Stage release `RSDDMMYYYY` from selected SHAs → `stage` | Release manager | Release and Manifest Validation | Failed or unrecorded features, foreign content |
 | 3. UAT on Stage; decision recorded in the registry by PR | UAT lead | UAT Validation, approver allow-list, append-only history, segregation of duties | Unauthorised, back-dated or self-approved decisions |
-| 4. Production release `RP-YYYY-MM-DD` from approved SHAs; manifest with approval metadata and registry pin | Release manager | Production Gate | Any failure of rules 1–10, approval mismatch, untraceable commit |
+| 4. Production release `RPDDMMYYYY` from approved SHAs; manifest with approval metadata and registry pin | Release manager | Production Gate | Any failure of rules 1–10, approval mismatch, untraceable commit |
 | 5. Deployment approval, re-validation, deploy, final traceability | Environment reviewers | Deploy job | Approval expired or revoked, SHA mismatch |
 | 6. Incident or recovery decision | Release manager | Governance Record workflow | — (recorded centrally) |
 
@@ -162,10 +162,10 @@ Full process: [release-process.md](release-process.md). Recovery for every block
 | Element | Model |
 |---|---|
 | Where controls run | GitHub Actions on GitHub-hosted or self-hosted runners; fresh clone with full history (`fetch-depth: 0`) for every decision |
-| Gate | `Production Gate / gate` and `Release Validation / validate-release` are required status checks on `main`, `stage`, `RS-*` and `RP-*` |
+| Gate | `Production Gate / gate` and `Release Validation / validate-release` are required status checks on `main`, `stage`, `RS*` and `RP*` |
 | Production deployment | Deploy job runs only after the gate, behind the `production` environment (named reviewers). It re-validates against the current registry, deploys exactly the gated SHA through `deploy/deploy.sh` (client integration), then writes final traceability |
 | Permissions | `contents: read` by default; job-scoped `pull-requests: read`, `deployments: write`, `actions: read`; no `pull_request_target`; credentials not persisted |
-| Rollout | **Phase 0:** GHES sandbox run (M1): rulesets, environments, artifact v4, workflows. **Phase 1:** checks in report-only mode on one product team. **Phase 2:** required checks on `RP-*` and `main`. **Phase 3:** all teams, then `RS-*` and `stage` |
+| Rollout | **Phase 0:** GHES sandbox run (M1): rulesets, environments, artifact v4, workflows. **Phase 1:** checks in report-only mode on one product team. **Phase 2:** required checks on `RP*` and `main`. **Phase 3:** all teams, then `RS*` and `stage` |
 | Bootstrap | Gates use tooling from the PR base, so merge this change **before** making the gate required, or through one documented, audited approval. Never by disabling protection |
 | Rollback | Export rulesets before changing them. Removing the required checks restores the previous process. The tooling is read-only and changes no history. A previous SHA can be re-deployed through `workflow_dispatch`, re-verified first |
 
@@ -229,7 +229,7 @@ installed.
 | Review concern | Hook-only | Centralized only | Hybrid | Evidence |
 |---|---|---|---|---|
 | Accidental `test → feature/*` never silently reaches Production | **Fails**: skipped with `--no-verify`, not installed, or merge made in the GitHub UI, where client hooks never run | Meets | Meets | A4: with hooks removed, CI still blocks (`test_scenario_d_hooks_removed_ci_still_blocks`) |
-| Fresh clone and several clones give the same verdict | **Fails**: a fresh clone has no hooks (`core.hooksPath` unset), and each clone judges its own local branches | Meets: short branch names resolve only to `origin/*` | Meets | A5, A17. Reproduced defect: an unpushed local `RP-*` branch passed in one clone before the central ref policy |
+| Fresh clone and several clones give the same verdict | **Fails**: a fresh clone has no hooks (`core.hooksPath` unset), and each clone judges its own local branches | Meets: short branch names resolve only to `origin/*` | Meets | A5, A17. Reproduced defect: an unpushed local `RP*` branch passed in one clone before the central ref policy |
 | Squash, cherry-pick and rebase copies of test content | Partial: a local hook sees only the local branch, not who owns a copied commit | Meets (rule 10, patch-id checks) | Meets | A11, A15. Reproduced defect: `git merge test` then `git rebase main` shipped another team's code as APPROVED, now blocked by `FOREIGN_CHANGE_COPIED` |
 | Force push, cleanup conflicts, recovery | **Fails**: cannot stop a force push from another clone | Meets: rulesets forbid force push; recovery never rewrites history | Meets; the hook also prints the exact safe recovery command at merge time | A18; [operations-runbook.md](operations-runbook.md) |
 | Tampered local data (replace refs, grafts, env redirection, edited hooks) | **Fails**: the attacker controls the machine the hook runs on | Meets: fresh CI clone, git hardening | Meets | A19. Reproduced defect: a local `git replace` ref hid a test merge and removed 4 findings, now neutralized |

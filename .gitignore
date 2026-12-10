@@ -24,6 +24,8 @@ audit/out/
 credentials*.json
 
 # Editors / OS
+# Office lock files, present while a .pptx or .docx is open
+~$*
 .idea/
 .vscode/
 *.swp

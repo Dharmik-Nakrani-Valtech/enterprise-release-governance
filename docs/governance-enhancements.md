@@ -8,14 +8,14 @@ have not been measured or agreed yet.
 ## 1. Problem statement
 
 Client process: `main → feature/*` (development), `feature/* → test` (QA, shared by all teams),
-`main + selected features → RS-YYYY-MM-DD → stage` (Stage release; **UAT runs on Stage**),
-`main + UAT-approved features → RP-YYYY-MM-DD → main` (Production release).
+`main + selected features → RSDDMMYYYY → stage` (Stage release; **UAT runs on Stage**),
+`main + UAT-approved features → RPDDMMYYYY → main` (Production release).
 The gap is that **nothing binds "passed UAT on Stage" to the exact code that reaches Production**. In
 practice it fails like this (reproduced by `demo/setup_demo.py`, Scenario A):
 
 | Step | What happens | Consequence without controls |
 |---|---|---|
-| 1 | PAYMENT, CUSTOMER, REPORTING, INVENTORY are merged into `test`; three of them go to Stage via `RS-2026-11-19`, INVENTORY via `RS-2026-11-23` | normal |
+| 1 | PAYMENT, CUSTOMER, REPORTING, INVENTORY are merged into `test`; three of them go to Stage via `RS19112026`, INVENTORY via `RS23112026` | normal |
 | 2 | UAT on Stage: PAYMENT and CUSTOMER pass, REPORTING fails, INVENTORY is still pending | normal |
 | 3 | A developer runs `git merge test` on `feature/payment` (to "get the latest") | `feature/payment` now contains REPORTING, INVENTORY and temporary debug code |
 | 4 | The release is assembled from the `feature/payment` branch head | **failed and untested code ships under PAYMENT's approval** |
@@ -46,21 +46,21 @@ clones, and never run for merges made in the GitHub UI.
      │                                                  uat-approvers.json  (who may decide, per feature)
      │                                                  release-manifest.yaml (selection, target, registry pin)
      ▼
- RS-* = main + merge --no-ff <selected SHA> ──PR──> stage (UAT env)
+ RS* = main + merge --no-ff <selected SHA> ──PR──> stage (UAT env)
      │      Release Validation, target stage: PENDING allowed, FAILED / unrecorded blocked
      │
      │   check_feature_records.py: what was deployed to Stage vs. what was recorded
      │   (MISSING / INCOMPLETE / ORPHAN / REWRITTEN / CONTAMINATED / UNTESTED → READY / RELEASED / NOT_READY)
      ▼
- RP-* = main + merge --no-ff <UAT-approved SHA> per feature + governance-only commit
+ RP* = main + merge --no-ff <UAT-approved SHA> per feature + governance-only commit
      │
      ├─ Release Validation (required on stage, main)   trusted tooling + approver list from the PR base
      └─ PR into main  → Production Gate / gate (required), one queue per PR
-                          ├─ branch source = RP-*, target production, created_by = PR author
+                          ├─ branch source = RP*, target production, created_by = PR author
                           ├─ registry append-only + approver allow-list vs. previous main
                           ├─ manifest ↔ registry cross-check, registry pin REQUIRED
                           ├─ commit-set proof: Release = Approved − Excluded − Shared-branch artifacts
-                          │  (shared = test, stage, RS-*; strict merges; exact governance files)
+                          │  (shared = test, stage, RS*; strict merges; exact governance files)
                           ├─ every approved SHA was deployed to Stage (UNTESTED_APPROVAL)
                           └─ traceability (pre-deployment)
                         merge → Production Gate (push) → deploy job (environment reviewers)
@@ -108,7 +108,7 @@ Control authority is unchanged: everything that can block is server-side. `.gith
 | C-20 | Repository configuration guards (incl. hooks executable) | Detective | unit tests | A9 |
 | C-21 | RS/RP naming and target binding (`release_id` = branch, RS → stage, RP → production) | Preventive | schema, `--expected-target` | A10 |
 | C-22 | Stage binding: a production approval must name a commit deployed to Stage | Preventive | `UNTESTED_APPROVAL` | A10 |
-| C-23 | `stage` and `RS-*` treated as shared branches (detection, proof, hooks) | Preventive | `integration_branch_patterns` | A10, A11 |
+| C-23 | `stage` and `RS*` treated as shared branches (detection, proof, hooks) | Preventive | `integration_branch_patterns` | A10, A11 |
 | C-24 | Release creator identity = PR author; creator/approver segregation | Preventive | `--release-actor` | A10 |
 | C-25 | Strict assembly merges by default (no hand-edited merge results) | Preventive | `strict_merges: true` | A11 |
 | C-26 | Shared-branch merge/squash detected by message inside approved commits (survives a reset of `test`) | Preventive | `TEST_MERGE_IN_APPROVED`, `TEST_SQUASH_DETECTED` | A11 (G1 for edited messages) |
@@ -146,19 +146,19 @@ Results were recorded on 2026-12-07 from this working tree. Re-run to refresh th
 | # | Step | Command (abbreviated) | Expected and recorded result |
 |---|---|---|---|
 | 1 | QA: four teams share Test | `git log --oneline --graph test` | PAYMENT, CUSTOMER, REPORTING, INVENTORY merged into `test`, plus a temporary debug commit |
-| 2 | Stage release 1 (selected for UAT, PENDING) | `V --manifest ../data/manifest-stage.yaml --registry ../data/uat-registry-stage.json --release-ref RS-2026-11-19 --expected-target stage` | exit 0, `APPROVED`; PAYMENT, CUSTOMER, REPORTING `SELECTED_FOR_UAT` |
-| 3 | Stage release 2 (team B) | `V --manifest ../data/manifest-stage-2.yaml --registry ../data/uat-registry.json --release-ref RS-2026-11-23 --expected-target stage` | exit 0, `APPROVED` |
+| 2 | Stage release 1 (selected for UAT, PENDING) | `V --manifest ../data/manifest-stage.yaml --registry ../data/uat-registry-stage.json --release-ref RS19112026 --expected-target stage` | exit 0, `APPROVED`; PAYMENT, CUSTOMER, REPORTING `SELECTED_FOR_UAT` |
+| 3 | Stage release 2 (team B) | `V --manifest ../data/manifest-stage-2.yaml --registry ../data/uat-registry.json --release-ref RS23112026 --expected-target stage` | exit 0, `APPROVED` |
 | 4 | UAT decisions on Stage are appended, never edited | `python scripts/validate_uat_registry.py --registry ../data/uat-registry.json --baseline ../data/uat-registry-stage.json --approvers ../data/uat-approvers.json`; then `--registry ../data/uat-registry-history-edited.json --baseline ../data/uat-registry.json` | exit 0 (7 entries); second: exit 1, `HISTORY: entry UAT-0006 was modified` |
 | 5 | The accident: `test` → `feature/payment` | `python scripts/detect_test_merge.py --base main --head feature/payment --head-branch feature/payment` | exit 1: `TEST_MERGE_DETECTED`, `TEST_ARTIFACTS_PRESENT`, `TEST_ONLY_COMMITS` |
 | 6 | The hook warns early | `python scripts/check_hooks.py` → `HOOKS_NOT_INSTALLED`; `git config core.hooksPath .githooks`; `python scripts/check_hooks.py --self-test` → `HEALTHY`; then `git switch feature/payment && git push origin feature/payment` | `PUSH BLOCKED`, one `BLOCKED` line in `.git/release-governance/hook-audit.jsonl` (developer safety only; `--no-verify` skips it, CI still blocks) |
 | 7 | The PR policy blocks it in GitHub | `--check-branches --base-branch feature/payment --head-branch test` | exit 1: `FORBIDDEN_BRANCH_FLOW` |
 | 8 | Records reach the release owner (two repositories) | `python scripts/check_feature_records.py --repo . --registry ../governance/release-data/uat-registry.json --base-ref main` | exit 0: PAYMENT and CUSTOMER `READY`, REPORTING `NOT_READY (UAT_FAILED)`, INVENTORY `NOT_READY (UAT_PENDING)` |
 | 9 | Same, with incomplete developer records | `--registry ../data/uat-registry-incomplete.json` | exit 1: `MISSING_RECORD` (inventory, on Stage), `INCOMPLETE_RECORD` (customer), `UNTESTED_APPROVAL` (search, never on Stage) |
-| 10 | Production release (correct) | `V --manifest ../data/release-manifest.yaml --registry ../data/uat-registry.json --require-registry-pin --require-approval-metadata --release-ref RP-2026-12-01 --expected-target production` | exit 0, `APPROVED`, proof holds; INVENTORY `EXCLUDED (UAT_PENDING)`, REPORTING `EXCLUDED` |
-| 11 | Release assembled from the contaminated head | same, `--release-ref RP-2026-12-01-BAD` | exit 1, `BLOCKED`: REPORTING and INVENTORY content, Test artifacts, unattributed commits |
-| 12 | Pending feature slipped into the release | same, `--release-ref RP-2026-12-01-PENDING` | exit 1, `BLOCKED`: INVENTORY named |
-| 13 | A Stage manifest used for Production | `V --manifest ../data/manifest-stage.yaml --registry ../data/uat-registry-stage.json --release-ref RS-2026-11-19 --expected-target production` | exit 1, `TARGET` |
-| 14 | Cleanup by revert (Scenario C), then safe recovery | `V --manifest ../data/manifest-scenario-c.yaml --registry ../data/uat-registry-scenario-c.json --release-ref RP-2026-12-01-C`; runbook RB-04 | exit 1, `BLOCKED`: `CONTAMINATED_APPROVAL`, `TEST_MERGE_IN_APPROVED`, `UNTESTED_APPROVAL`. Rebuild from the approved SHA gives `APPROVED` (test A4) |
+| 10 | Production release (correct) | `V --manifest ../data/release-manifest.yaml --registry ../data/uat-registry.json --require-registry-pin --require-approval-metadata --release-ref RP01122026 --expected-target production` | exit 0, `APPROVED`, proof holds; INVENTORY `EXCLUDED (UAT_PENDING)`, REPORTING `EXCLUDED` |
+| 11 | Release assembled from the contaminated head | same, `--release-ref RP01122026-BAD` | exit 1, `BLOCKED`: REPORTING and INVENTORY content, Test artifacts, unattributed commits |
+| 12 | Pending feature slipped into the release | same, `--release-ref RP01122026-PENDING` | exit 1, `BLOCKED`: INVENTORY named |
+| 13 | A Stage manifest used for Production | `V --manifest ../data/manifest-stage.yaml --registry ../data/uat-registry-stage.json --release-ref RS19112026 --expected-target production` | exit 1, `TARGET` |
+| 14 | Cleanup by revert (Scenario C), then safe recovery | `V --manifest ../data/manifest-scenario-c.yaml --registry ../data/uat-registry-scenario-c.json --release-ref RP01122026-C`; runbook RB-04 | exit 1, `BLOCKED`: `CONTAMINATED_APPROVAL`, `TEST_MERGE_IN_APPROVED`, `UNTESTED_APPROVAL`. Rebuild from the approved SHA gives `APPROVED` (test A4) |
 | 15 | Plain-language explanation | `python ../tools/explain_report.py <report.json>` | lists approved/excluded features and offending commits |
 | 16 | Hooks removed (Scenario D) | `git config core.hooksPath /nonexistent`, then repeat step 11 | still `BLOCKED`: hooks are not the control |
 | 17 | Interrupted and repeated runs | covered by A7 tests | identical verdicts and digests. A truncated audit blocks the next mandatory run (exit 3) |
@@ -204,8 +204,8 @@ cover the bypasses found there.
 1. Create a sandbox repository and push `../governance-demo/app` with all branches.
 2. Apply the rulesets from [branch-protection.md](branch-protection.md), create the `production` environment
    with reviewers, and set CODEOWNERS teams.
-3. Open PRs: `test → feature/payment` (expect red `branch-policy`), `RS-2026-11-19 → stage` (expect green
-   `validate-release`), `RP-2026-12-01-BAD → main` (expect red `gate`), `RP-2026-12-01 → main` (expect green).
+3. Open PRs: `test → feature/payment` (expect red `branch-policy`), `RS19112026 → stage` (expect green
+   `validate-release`), `RP01122026-BAD → main` (expect red `gate`), `RP01122026 → main` (expect green).
    Try the UI merge on a red PR. The workflows have only been parsed locally, never executed on GitHub; this
    step is their first real run.
 4. Merge the green PR and approve the environment. Expect the deploy job to stop at `deploy/deploy.sh not found`
@@ -294,7 +294,7 @@ regression test in `tests/test_client_process.py` (acceptance A11, or G1 when st
 | - | One global concurrency group for the gate: a deployment waiting for approval blocked every PR's gate | queueing | one queue per PR, one for `main` |
 | - | Deploy job lacked `pull-requests: read` for final traceability | likely failure on GitHub | granted |
 | - | No `.gitattributes`: CRLF checkouts change the registry bytes and break the pin | pin mismatch on Windows | LF enforced |
-| - | Process mismatch: tooling assumed UAT on `test` and `release/*` branches | wrong model | RS/RP process, UAT on Stage, `stage`/`RS-*` shared |
+| - | Process mismatch: tooling assumed UAT on `test` and `release/*` branches | wrong model | RS/RP process, UAT on Stage, `stage`/`RS*` shared |
 
 ## 14. Content-level check (design)
 
@@ -304,7 +304,7 @@ Proposal, not built:
 1. **Archive shared-branch tips before any reset.** A scheduled job (and the runbook step for resets) pushes
    `refs/archive/test/<date>` before `test` is reset. Archived refs are passed as extra integration refs, so
    the structural check still sees old Test merges (closes d' while the archive is kept). Cost: low.
-2. **Hunk fingerprints of shared-only changes.** For each commit that exists only on `test`/`stage`/`RS-*`
+2. **Hunk fingerprints of shared-only changes.** For each commit that exists only on `test`/`stage`/`RS*`
    (T and forbidden sets), store normalised added-line hunks (whitespace-stripped, hashed per hunk of at least
    N lines). For each approved feature, compute the same over `merge-base(main, sha)..sha` and report any
    fingerprint match as `SHARED_CONTENT_IN_APPROVED` (closes a', most hand copies). Cost: medium; false

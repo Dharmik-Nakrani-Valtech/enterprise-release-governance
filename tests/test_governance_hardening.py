@@ -64,9 +64,9 @@ def approvers_file(tmp_path):
 def multi_team(scenario):
     """Scenario A plus two more teams.
 
-    feature/inventory (team B): deployed to Test and to Stage (RS-2026-11-23), UAT PENDING
+    feature/inventory (team B): deployed to Test and to Stage (RS23112026), UAT PENDING
     feature/search    (team C): never deployed to Test
-    RP-...-PENDING            : correct release + the pending INVENTORY commit (must be blocked)
+    RP...-PENDING            : correct release + the pending INVENTORY commit (must be blocked)
     """
     repo, s = scenario
     repo.switch("feature/inventory", "main")
@@ -74,10 +74,10 @@ def multi_team(scenario):
     repo.switch("test")
     s["Mi"] = repo.merge(s["I1"], "Merge branch 'feature/inventory' into test")
     # INVENTORY is selected for the next Stage release: deployed to Stage, UAT still running.
-    repo.switch("RS-2026-11-23", "main")
+    repo.switch("RS23112026", "main")
     repo.merge(s["I1"], "Stage release: merge INVENTORY 0.9.0")
     repo.switch("stage")
-    repo.merge("RS-2026-11-23", "Merge branch 'RS-2026-11-23' into stage")
+    repo.merge("RS23112026", "Merge branch 'RS23112026' into stage")
     repo.switch("feature/search", "main")
     s["S1"] = repo.commit("search.py", "v1\n", "SEARCH: full-text search")
     repo.switch(f"{RELEASE_ID}-PENDING", "main")

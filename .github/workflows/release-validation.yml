@@ -1,7 +1,7 @@
 # Release Validation - proves the commit content of a release branch.
-# Client process:  RS-YYYY-MM-DD -> stage   (Stage release; selected features, UAT runs on Stage)
-#                  RP-YYYY-MM-DD -> main    (Production release; only UAT-approved features)
-# Runs on pushes to RS-* / RP-* and on PRs into stage or main. The expected target environment is
+# Client process:  RSDDMMYYYY -> stage   (Stage release; selected features, UAT runs on Stage)
+#                  RPDDMMYYYY -> main    (Production release; only UAT-approved features)
+# Runs on pushes to RS* / RP* and on PRs into stage or main. The expected target environment is
 # derived from the branch (RS -> stage, RP -> production) so an RS manifest can never pass as production.
 # Required status check on stage and main: "Release Validation / validate-release"
 # Validators come from a trusted commit (.governance-tools/): on PRs the PR base, otherwise
@@ -10,7 +10,7 @@ name: Release Validation
 
 on:
   push:
-    branches: ["RS-*", "RP-*"]
+    branches: ["RS*", "RP*"]
   pull_request:
     branches: [stage, main]
   workflow_dispatch:
@@ -75,7 +75,7 @@ jobs:
             *)            ref="$INPUT_REF";   branch=;            target= ;;
           esac
           if [ -z "$target" ]; then
-            case "$branch" in RS-*) target=stage ;; RP-*) target=production ;; esac
+            case "$branch" in RS*) target=stage ;; RP*) target=production ;; esac
           fi
           { echo "release_ref=$ref"; echo "branch=$branch"; echo "target=$target"; } >> "$GITHUB_OUTPUT"
       - name: Validate release content, UAT approval and manifest integrity

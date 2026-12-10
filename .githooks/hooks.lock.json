@@ -4,11 +4,11 @@
   "hooks": {
     "pre-push": {
       "version": "3",
-      "sha256": "19502c5b335dc44067048c5a53589929545e7fb80542eaecedad4d9f5ead0a64"
+      "sha256": "7f53506e2c8d81678bc10983513403f453188a848147bf7c6f707cc969d935ba"
     },
     "post-merge": {
       "version": "3",
-      "sha256": "ce4229e9aedd8046af6cebdfbd536197f1f3c62e4490abdfa789e83d093020d2"
+      "sha256": "1fde852478ffec6b02987ce79f1eb9f182fc5fcdc46e555bbe4d7da51a1d296b"
     }
   },
   "support_files": {

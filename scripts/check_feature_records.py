@@ -3,11 +3,11 @@
 
 Two repositories are involved:
 
-    application repository   code, feature/*, test (QA), RS-* -> stage (UAT)   (developers, release manager)
+    application repository   code, feature/*, test (QA), RS* -> stage (UAT)   (developers, release manager)
     governance data          uat-registry.json (+ release manifest)             (UAT leads / release owner)
 
 The release owner runs this against a full clone of the application repository and the registry. It
-reconciles what was actually deployed to Stage for UAT (merged into an RS-* branch or `stage`) with
+reconciles what was actually deployed to Stage for UAT (merged into an RS* branch or `stage`) with
 what was recorded, so gaps are visible BEFORE an RP release is assembled. One verdict per feature:
 
     READY       latest decision PASSED, record complete, approved commit exists, is clean, is part of
@@ -21,7 +21,7 @@ Findings (ERROR blocks selection; WARNING informs):
     ORPHAN_RECORD           ERROR    recorded commit does not exist in the application repository
     INCOMPLETE_RECORD       ERROR    PASSED record lacks pull_requests, work_items or evidence
     REWRITTEN_HISTORY       ERROR    approved commit is no longer in the feature branch (force-push/rebase)
-    CONTAMINATED_APPROVAL   ERROR    approved commit already contains test/stage/RS-* content
+    CONTAMINATED_APPROVAL   ERROR    approved commit already contains test/stage/RS* content
     UNTESTED_APPROVAL       ERROR    approved commit was never deployed to Stage (UAT happens there)
     MANIFEST_NOT_READY      ERROR    the manifest selects a feature version that is NOT_READY
     APPROVED_NOT_DEPLOYED_AS_IS WARNING approved commit is older than what was deployed to Stage
@@ -34,8 +34,8 @@ Findings (ERROR blocks selection; WARNING informs):
 Usage:
     python scripts/check_feature_records.py --repo ../enterprise-app \\
         --registry release-data/uat-registry.json [--manifest release-data/release-manifest.yaml] \\
-        [--base-ref origin/main] [--uat-branch stage --uat-branch 'RS-*'] \\
-        [--integration-branch test --integration-branch stage --integration-branch 'RS-*'] \\
+        [--base-ref origin/main] [--uat-branch stage --uat-branch 'RS*'] \\
+        [--integration-branch test --integration-branch stage --integration-branch 'RS*'] \\
         [--audit-file audit/out/records.jsonl --audit-required] [--output audit/out/feature-records.json]
 
 Exit codes: 0 no ERROR findings, 1 ERROR findings, 2 data/infrastructure error, 3 audit failure.
@@ -63,7 +63,7 @@ from verify_release_contents import deployed_commits  # noqa: E402
 
 ERROR, WARNING, INFO = "ERROR", "WARNING", "INFO"
 FEATURE_REF_PREFIXES = ("refs/remotes/origin/feature/", "refs/heads/feature/")
-DEFAULT_UAT_BRANCHES = ["stage", "RS-*"]
+DEFAULT_UAT_BRANCHES = ["stage", "RS*"]
 
 
 @dataclass
@@ -116,7 +116,7 @@ def check_feature_records(repo: GitRepo, registry: dict[str, Any], *, base_ref: 
     uat_found, uat_missing = expand_branches(repo, uat_branches)
     if uat_missing:
         raise GovernanceError(f"UAT branch(es) {uat_missing} cannot be resolved - fetch all branches")
-    # Deployed to Stage = merged into stage / RS-*. Features already released still count as deployed.
+    # Deployed to Stage = merged into stage / RS*. Features already released still count as deployed.
     deployed = deployed_commits(repo, base_sha, [sha for _, sha in uat_found])
 
     tips = feature_branches(repo)
@@ -195,7 +195,7 @@ def check_feature_records(repo: GitRepo, registry: dict[str, Any], *, base_ref: 
                     f"{fid}: approved commit {sha[:12]} is older than what was deployed to Stage; confirm UAT covered it")
             else:
                 flag("UNTESTED_APPROVAL", ERROR, f"{fid}: approved commit {sha[:12]} was never deployed to Stage "
-                                                 "(not merged into any RS-* branch or stage)")
+                                                 "(not merged into any RS* branch or stage)")
         contamination = [f for f in detect_in_range(repo, base_sha, sha, integration_branches=integration_branches,
                                                      head_branch=branch) if f.severity == CRITICAL]
         if contamination:
@@ -255,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--registry", type=Path, required=True)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--base-ref", default="main")
-    parser.add_argument("--uat-branch", action="append", dest="uat", help="where UAT happens (default: stage, RS-*)")
+    parser.add_argument("--uat-branch", action="append", dest="uat", help="where UAT happens (default: stage, RS*)")
     parser.add_argument("--integration-branch", action="append", dest="integration")
     parser.add_argument("--audit-file", type=Path)
     parser.add_argument("--audit-required", action="store_true")

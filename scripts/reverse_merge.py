@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reverse-merge incidents: a shared branch (test, stage, RS-*) merged into a feature or release branch.
+"""Reverse-merge incidents: a shared branch (test, stage, RS*) merged into a feature or release branch.
 
 For every reverse merge the governance layer records an incident:
 

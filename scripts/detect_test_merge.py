@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Detect merges of shared branches (`test`, `stage`, `RS-*`) into feature branches, and other
+"""Detect merges of shared branches (`test`, `stage`, `RS*`) into feature branches, and other
 forbidden branch flows.
 
 Branch model (client process):
     main -> feature/*                      development
     feature/* -> test                      QA on the shared Test environment
-    main + selected feature SHAs -> RS-YYYY-MM-DD -> stage     Stage release, UAT on Stage
-    main + UAT-approved feature SHAs -> RP-YYYY-MM-DD -> main  Production release
+    main + selected feature SHAs -> RSDDMMYYYY -> stage     Stage release, UAT on Stage
+    main + UAT-approved feature SHAs -> RPDDMMYYYY -> main  Production release
 
 Modes
 -----
 CI range scan (authoritative, runs in GitHub Actions):
     python scripts/detect_test_merge.py --base <base-sha> --head <head-sha> \
-        --head-branch feature/payment [--integration-branch test --integration-branch stage --integration-branch 'RS-*']
+        --head-branch feature/payment [--integration-branch test --integration-branch stage --integration-branch 'RS*']
 
 PR branch policy (authoritative):
     python scripts/detect_test_merge.py --check-branches --base-branch feature/payment --head-branch test
@@ -59,21 +59,21 @@ SEVERITY_RANK = {INFO: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3}
 # Branch policy: which heads may be merged into which bases.
 # A base pattern maps to (allowed_head_patterns, forbidden_head_patterns).
 BRANCH_POLICY: dict[str, dict[str, list[str]]] = {
-    # Production releases only: RP-YYYY-MM-DD[-SUFFIX] (hotfixes too, e.g. RP-2026-12-03-HF1).
-    "main":      {"allowed": ["RP-*"], "forbidden": []},
-    # Stage releases only: RS-YYYY-MM-DD[-SUFFIX]; UAT runs on stage.
-    "stage":     {"allowed": ["RS-*"], "forbidden": []},
+    # Production releases only: RPDDMMYYYY[-SUFFIX] (hotfixes too, e.g. RP03122026-HF1).
+    "main":      {"allowed": ["RP*"], "forbidden": []},
+    # Stage releases only: RSDDMMYYYY[-SUFFIX]; UAT runs on stage.
+    "stage":     {"allowed": ["RS*"], "forbidden": []},
     "test":      {"allowed": ["feature/*", "bugfix/*", "hotfix/*"], "forbidden": []},
     # Release branches are assembled from main plus exact feature commits - never from shared branches
     # or from another release branch (an RS branch contains features that may fail UAT).
-    "RS-*":      {"allowed": ["feature/*", "bugfix/*", "hotfix/*", "main"], "forbidden": ["test", "stage", "RP-*"]},
-    "RP-*":      {"allowed": ["feature/*", "bugfix/*", "hotfix/*", "main"], "forbidden": ["test", "stage", "RS-*"]},
-    "feature/*": {"allowed": [], "forbidden": ["test", "stage", "RS-*", "RP-*", "hotfix/*"]},
+    "RS*":      {"allowed": ["feature/*", "bugfix/*", "hotfix/*", "main"], "forbidden": ["test", "stage", "RP*"]},
+    "RP*":      {"allowed": ["feature/*", "bugfix/*", "hotfix/*", "main"], "forbidden": ["test", "stage", "RS*"]},
+    "feature/*": {"allowed": [], "forbidden": ["test", "stage", "RS*", "RP*", "hotfix/*"]},
 }
 PROTECTED_DIRECT_PUSH = ["main", "stage", "test"]
 # Branches whose content must never include a shared branch (checked by the hooks).
-GUARDED_BRANCHES = ("feature/*", "bugfix/*", "hotfix/*", "RS-*", "RP-*")
-DEFAULT_INTEGRATION = ["test", "stage", "RS-*"]
+GUARDED_BRANCHES = ("feature/*", "bugfix/*", "hotfix/*", "RS*", "RP*")
+DEFAULT_INTEGRATION = ["test", "stage", "RS*"]
 
 
 @dataclass
@@ -119,7 +119,7 @@ def check_branch_pair(base_branch: str, head_branch: str) -> list[Finding]:
 
 
 def _name_re(name: str) -> str:
-    """Branch name or glob (RS-*) -> regex fragment."""
+    """Branch name or glob (RS*) -> regex fragment."""
     return re.escape(name).replace(r"\*", "[^'\\s]*").replace(r"\?", "[^'\\s]")
 
 
@@ -210,7 +210,7 @@ def detect_in_range(repo: GitRepo, base: str, head: str, *, integration_branches
             structural.add(commit)
             findings.append(Finding("TEST_SQUASH_DETECTED", CRITICAL,
                                     f"commit {commit[:12]} squashes {len(foreign)} commit(s) that exist only on a shared "
-                                    "branch (git merge --squash of test/stage/RS-*)",
+                                    "branch (git merge --squash of test/stage/RS*)",
                                     commit=commit, details={"squashed_foreign_commits": foreign[:25], "kind": "squash"}))
 
     pattern = _merge_message_re(integration_branches)

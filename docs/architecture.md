@@ -63,7 +63,7 @@ Design principles:
 
 | ID   | Control                                                                                            | Type                 | Implementation                                                                      | Bypassable by developer? |
 | ---- | -------------------------------------------------------------------------------------------------- | -------------------- | ----------------------------------------------------------------------------------- | ------------------------ |
-| C-01 | Branch-flow policy (`test`/`stage`/`RS-*` into a feature or release branch forbidden; `stage` accepts `RS-*` only, `main` accepts `RP-*` only) | Preventive           | `detect_test_merge.py --check-branches` in `pr-validation`, `production-gate` | No (required check)      |
+| C-01 | Branch-flow policy (`test`/`stage`/`RS*` into a feature or release branch forbidden; `stage` accepts `RS*` only, `main` accepts `RP*` only) | Preventive           | `detect_test_merge.py --check-branches` in `pr-validation`, `production-gate` | No (required check)      |
 | C-02 | Test-merge detection in PR commits                                                                 | Detective/Preventive | `detect_test_merge.py --base --head`                                              | No                       |
 | C-03 | Manifest schema and semantic validation                                                            | Preventive           | `validate_manifest.py`                                                            | No                       |
 | C-04 | UAT registry validation, conflicts, append-only, SoD                                               | Preventive           | `validate_uat_registry.py --baseline --submitter`                                 | No                       |
@@ -93,7 +93,7 @@ C-13 to C-20 were added after the technical review; rationale and evidence in
 | -------------------- | -------------------------------------------------------------- | ---------------------------------------- |
 | Developer            | Feature work, PRs into `test`, never merges `test` back    | `feature/*`                            |
 | UAT Lead             | Executes UAT, records PASSED/FAILED/REVOKED with evidence      | `uat-registry.json`                    |
-| Release Manager      | Assembles `RS-*` (selected) and `RP-*` (UAT-approved) from exact SHAs, maintains manifest | `release-manifest.yaml`, `RS-*`, `RP-*` |
+| Release Manager      | Assembles `RS*` (selected) and `RP*` (UAT-approved) from exact SHAs, maintains manifest | `release-manifest.yaml`, `RS*`, `RP*` |
 | Security Engineering | Owns schemas, scripts, workflows, branch protection            | `schemas/`, `scripts/`, `.github/` |
 | Production Approver  | Approves the `production` environment deployment             | GitHub Environment                       |
 
@@ -110,7 +110,7 @@ Segregation of duties enforced in code:
 ```
 UAT execution ──> UAT lead PR ──> uat-registry.json (append-only, validated)
                                          │
-Release manager ──> RP-* (merge --no-ff <approved sha>) + release-manifest.yaml
+Release manager ──> RP* (merge --no-ff <approved sha>) + release-manifest.yaml
                                          │
                        validate_release.py --verify-git
                        ├── validate_manifest   (schema, conflicts)
@@ -125,7 +125,7 @@ Release manager ──> RP-* (merge --no-ff <approved sha>) + release-manifest.y
 
 ### Release Verification Algorithm
 
-All sets exclude commits already on base `B` (`main`). "Shared branches" are `test`, `stage` and every `RS-*`
+All sets exclude commits already on base `B` (`main`). "Shared branches" are `test`, `stage` and every `RS*`
 branch other than the one being validated.
 
 ```
@@ -139,7 +139,7 @@ R       = rev-list(release) − B
 G       = non-merge commits in R changing ONLY release-manifest.yaml, uat-registry.json, uat-approvers.json
 M       = merges in R − Allowed whose parents ⊆ Allowed ∪ M ∪ G ∪ B and whose tree equals an automatic
           re-merge of its parents (strict_merges, default on)
-S       = commits on stage or any RS-* branch (what was deployed to Stage)
+S       = commits on stage or any RS* branch (what was deployed to Stage)
 
 ACCEPT ⇔ ∀f approved_sha_f ⊑ release        (completeness)
        ∧ R ∩ F = ∅ ∧ R ∩ T = ∅
@@ -172,12 +172,12 @@ bad merge itself (unattributed) - three independent reasons to block.
 See [`diagrams/release-flow.mmd`](../diagrams/release-flow.mmd) and [release-process.md](release-process.md).
 Key rules:
 
-- Merges into `test`, `RS-*`, `RP-*`, `stage` and `main` use **merge commits** (no squash, no rebase), so commit identity
+- Merges into `test`, `RS*`, `RP*`, `stage` and `main` use **merge commits** (no squash, no rebase), so commit identity
   - and therefore the proof - is preserved.
-- `RS-YYYY-MM-DD` is created from `main` and receives `git merge --no-ff <commit_sha>` per feature selected for UAT;
-  PR `RS-* -> stage`. UAT runs on Stage.
-- `RP-YYYY-MM-DD` is created from `main` and receives `git merge --no-ff <approved commit_sha>` per feature that
-  passed UAT on Stage; PR `RP-* -> main`; `production-gate` runs on the PR and again on the merge commit.
+- `RSDDMMYYYY` is created from `main` and receives `git merge --no-ff <commit_sha>` per feature selected for UAT;
+  PR `RS* -> stage`. UAT runs on Stage.
+- `RPDDMMYYYY` is created from `main` and receives `git merge --no-ff <approved commit_sha>` per feature that
+  passed UAT on Stage; PR `RP* -> main`; `production-gate` runs on the PR and again on the merge commit.
 
 ## 8. Failure Handling
 

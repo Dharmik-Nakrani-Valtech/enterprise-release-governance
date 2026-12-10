@@ -3,12 +3,12 @@
 flowchart TD
     REG["UAT registry<br/>approved SHAs · rejected/failed/pending SHAs"] --> A["A = rev-list(approved SHAs) - base"]
     REG --> F["F = rev-list(rejected tips) - base - approved<br/>+ contamination of approved features"]
-    SH["Shared branches test · stage · RS-*"] --> T["T = merges on first-parent chain<br/>+ direct commits of no known feature"]
+    SH["Shared branches test · stage · RS*"] --> T["T = merges on first-parent chain<br/>+ direct commits of no known feature"]
     SH --> O["Owners named by merges into test<br/>(rule 10)"]
     A --> AL["Allowed = A - F - T"]
     F --> AL
     T --> AL
-    REL["Release branch RS-* / RP-*"] --> R["R = rev-list(release) - base"]
+    REL["Release branch RS* / RP*"] --> R["R = rev-list(release) - base"]
     R --> CLS{"classify every commit of R"}
     AL --> CLS
     CLS -->|in Allowed| OK1[APPROVED + feature]

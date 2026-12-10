@@ -32,7 +32,7 @@ Release is ACCEPTED only when ALL of the following hold:
                                                                    (no cherry-picked rejected code)
     7. no approved feature contains a merge or squash of a shared branch, recognised by
        commit message - this still works after `test`/`stage` were reset           (TEST_MERGE_IN_APPROVED)
-    8. production only: every approved SHA was deployed to Stage (merged into an RS-* branch
+    8. production only: every approved SHA was deployed to Stage (merged into an RS* branch
        or stage) - UAT happens on Stage                                            (UNTESTED_APPROVAL)
     9. strict_merges (default): no assembly merge adds content beyond its parents  (MANUAL_MERGE_RESOLUTION)
    10. no release commit is a copy (rebase / cherry-pick, same patch-id) of a commit that a merge into a shared
@@ -48,7 +48,7 @@ scripts/verify_release_certificate.py re-checks it independently. Design: docs/r
 
 Standalone usage (normally invoked through validate_release.py):
     python scripts/verify_release_contents.py --repo . --base-ref origin/main \
-        --release-ref origin/RP-2026-12-01 \
+        --release-ref origin/RP01122026 \
         --approved PAYMENT=<sha> --approved CUSTOMER=<sha> \
         --rejected REPORTING=<sha> --integration-ref origin/test
 """
@@ -79,7 +79,7 @@ DEFAULT_GOVERNANCE_FILES = ("release-data/release-manifest.yaml", "release-data/
 def deployed_commits(repo: GitRepo, base_sha: str, tips: Sequence[str], depth: int = 2) -> set[str]:
     """Commits merged (as non-first parents) into the given deployment branches.
 
-    stage receives RS-* branch tips; RS-* branches receive feature commits. Walking two levels
+    stage receives RS* branch tips; RS* branches receive feature commits. Walking two levels
     from stage finds the feature commits even after the RS branch was deleted.
     """
     found: set[str] = set()
@@ -197,7 +197,7 @@ def shared_branch_contributions(repo: GitRepo, integration_tips: Sequence[str], 
     """commit -> the source branch named by the merge that brought it into a shared branch (test, ...).
 
     Survives rebase and cherry-pick of those commits elsewhere: their patch-ids still identify the owner.
-    Merges whose message names no branch, or a shared branch (RS-* into stage), attribute nothing."""
+    Merges whose message names no branch, or a shared branch (RS* into stage), attribute nothing."""
     owners: dict[str, str] = {}
     for tip in integration_tips:
         for merge in repo.rev_list([tip], [base_sha], first_parent=True, merges_only=True):
@@ -228,9 +228,9 @@ def verify_release_contents(repo: GitRepo, *, base_ref: str, release_ref: str,
                             approved: Sequence[FeatureRef], rejected: Sequence[FeatureRef],
                             integration_refs: Sequence[str], strict_merges: bool = True,
                             governance_files: Sequence[str] = DEFAULT_GOVERNANCE_FILES,
-                            integration_names: Sequence[str] = ("test", "stage", "RS-*"),
+                            integration_names: Sequence[str] = ("test", "stage", "RS*"),
                             uat_refs: Sequence[str] | None = None) -> dict[str, Any]:
-    """`uat_refs`: deployment branches where UAT happens (stage, RS-*). When given (production),
+    """`uat_refs`: deployment branches where UAT happens (stage, RS*). When given (production),
     every approved SHA must have been deployed there."""
     result = ValidationResult()
     report: dict[str, Any] = {"base_ref": base_ref, "release_ref": release_ref,
@@ -342,7 +342,7 @@ def verify_release_contents(repo: GitRepo, *, base_ref: str, release_ref: str,
                 suspicious_msgs.append(commit)
         if suspicious_msgs:
             result.error(f"TEST_MERGE_IN_APPROVED: approved {feature.feature_id} contains {len(suspicious_msgs)} "
-                         "merge/squash commit(s) of a shared branch (test/stage/RS-*) by commit message")
+                         "merge/squash commit(s) of a shared branch (test/stage/RS*) by commit message")
             report.setdefault("approved_test_contamination", {}).setdefault(feature.feature_id, []).extend(
                 _describe(repo, suspicious_msgs))
             known = {i["commit"] for i in incidents}
@@ -370,7 +370,7 @@ def verify_release_contents(repo: GitRepo, *, base_ref: str, release_ref: str,
                             f"{feature.commit_sha[:12]} is older than what was deployed to Stage; confirm UAT covered it")
             else:
                 result.error(f"UNTESTED_APPROVAL: {feature.feature_id} approved commit {feature.commit_sha[:12]} was "
-                             "never deployed to Stage (not merged into any RS-* branch or stage)")
+                             "never deployed to Stage (not merged into any RS* branch or stage)")
 
     allowed = approved_union - forbidden - test_artifacts
 

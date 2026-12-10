@@ -353,7 +353,7 @@ class GitRepo:
 
         Every clone (developer A, developer B, release manager, fresh CI clone) must reach the same verdict, so a
         local branch that was never pushed - or that differs from the server - must never count as `test`,
-        `stage`, an RS-* Stage deployment or a release. Explicit refs (refs/heads/x) and SHAs still work.
+        `stage`, an RS* Stage deployment or a release. Explicit refs (refs/heads/x) and SHAs still work.
         A repository without a remote (local sandbox) keeps the local fallback."""
         if self._central_refs is None:
             proc = self._run(["config", "--get", "remote.origin.url"], check=False)
@@ -531,7 +531,7 @@ def is_pattern(name: str) -> bool:
 
 def expand_branches(repo: "GitRepo", names: Sequence[str], *, exclude: Iterable[str] = ()) -> tuple[
         list[tuple[str, str]], list[str]]:
-    """Resolve branch names and glob patterns (e.g. RS-*) to (ref, sha) pairs.
+    """Resolve branch names and glob patterns (e.g. RS*) to (ref, sha) pairs.
 
     Plain names must resolve (origin first, then local); unresolvable names are returned in the
     second list so the caller can fail closed. Patterns match remote-tracking and local branches
@@ -566,7 +566,7 @@ def expand_branches(repo: "GitRepo", names: Sequence[str], *, exclude: Iterable[
 
 
 def _is_short_branch_name(ref: str) -> bool:
-    """`test`, `RS-2026-11-19`, `feature/x` - not a SHA, full ref, origin/ ref, HEAD or revision expression."""
+    """`test`, `RS19112026`, `feature/x` - not a SHA, full ref, origin/ ref, HEAD or revision expression."""
     return not (SHA_RE.match(ref) or ref.startswith(("refs/", "origin/")) or ref == "HEAD"
                 or any(ch in ref for ch in "~^:@{ "))
 

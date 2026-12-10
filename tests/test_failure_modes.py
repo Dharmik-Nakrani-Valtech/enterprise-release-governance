@@ -31,7 +31,7 @@ def two_feature_repo(tmp_path):
 
 
 def release_with(r, s, pay, write_data):
-    deploy_to_stage(r, "RS-2026-11-20", [pay, s["C1"]])
+    deploy_to_stage(r, "RS20112026", [pay, s["C1"]])
     assemble(r, RELEASE_ID, [pay, s["C1"]])
     return write_data(make_manifest(rejected=[]), _registry(
         entry("UAT-0001", "PAYMENT", "2.3.0", "feature/payment", pay, "PASSED", "2026-11-20T10:00:00Z"),
@@ -67,9 +67,14 @@ def test_owner_rebasing_their_own_feature_is_not_blocked(tmp_path, write_data):
     assert report["status"] == "APPROVED", report["errors"]
 
 
-def test_rebased_feature_without_new_uat_is_not_the_approved_version(scenario, write_data):
+def test_rebased_feature_without_new_uat_is_not_the_approved_version(scenario, write_data, monkeypatch):
     repo, s = scenario
+    # A rebase within the same second onto an unchanged parent would recreate the approved commit bit for bit.
+    # A later committer date makes the rebased commit a different version, as it is in real life.
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-01T00:00:00Z")
     repo.switch("feature/customer"); repo.git("rebase", "-q", "--force-rebase", "main")
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    assert repo.head() != s["C1"], "the rebase must create a new commit"
     repo.switch(f"{RELEASE_ID}-REBASED", "main")
     repo.merge(s["P2"], "Release: merge PAYMENT 2.3.0"); repo.merge("feature/customer", "Release: merge CUSTOMER")
     repo.switch("main")
@@ -87,7 +92,7 @@ def test_force_pushed_feature_keeps_the_approved_commit_releasable(scenario, wri
     repo.commit("payment.py", "rewritten\n", "PAYMENT: rewritten after force push")
     repo.switch("main")
     data = write_data(make_manifest(), make_registry(s))
-    assert validate(repo, *data, RELEASE_ID)["status"] == "APPROVED"   # P2 survives via RS-* / stage
+    assert validate(repo, *data, RELEASE_ID)["status"] == "APPROVED"   # P2 survives via RS* / stage
     assemble(repo, f"{RELEASE_ID}-NEW", ["feature/payment", s["C1"]])
     blocked = validate(repo, *data, f"{RELEASE_ID}-NEW")
     assert blocked["status"] == "BLOCKED" and "UNATTRIBUTED_COMMITS" in codes(blocked["errors"])

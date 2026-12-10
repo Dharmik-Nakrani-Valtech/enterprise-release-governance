@@ -89,8 +89,8 @@ CRITERIA: list[dict] = [
      "tests": [H + "test_every_codeowners_path_exists", H + "test_docs_point_to_the_real_hooks_directory",
                H + "test_hooks_are_executable", H + "test_shipped_sample_data_passes_strict_production_options",
                C + "test_shipped_sample_manifest_uses_the_client_process"]},
-    {"id": "A10", "title": "Client process enforced: RS-* Stage releases carry selected features (PENDING allowed, "
-                           "FAILED or unrecorded blocked); RP-* Production releases carry only commits that passed "
+    {"id": "A10", "title": "Client process enforced: RS* Stage releases carry selected features (PENDING allowed, "
+                           "FAILED or unrecorded blocked); RP* Production releases carry only commits that passed "
                            "UAT on Stage; disallowed branch flows, wrong targets and spoofed creators are blocked",
      "tests": [C + "test_stage_release_deploys_selected_pending_features_for_uat",
                C + "test_stage_release_cannot_contain_a_failed_feature_or_one_without_record",

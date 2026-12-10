@@ -43,7 +43,7 @@ that closes them.
 | `deploy/` | Deployment integration contract (`deploy.sh` is provided by the organisation) |
 | `demo/` | `setup_demo.py` builds a throw-away demo (app + separate governance repo); `run_acceptance.py` records acceptance results |
 | `tests/` | 247 tests, including real-git scenario tests A–D, multi-team, two-repository, repeat/interrupt |
-| `docs/` | Architecture, workflows, branch protection, runbook, release process, security, failures; start with [how it works](docs/how-it-works.md) (client overview), then the [final proposal](docs/final-proposal.md) |
+| `docs/` | Architecture, workflows, branch protection, runbook, release process, security, failures; start with [how it works](docs/how-it-works.md) (client overview), the [slides](docs/Release-Governance-Overview.pptx) and the [demo guide](docs/demo-guide.md), the [code flow](docs/code-flow.md) (what runs when, what to edit by hand), then the [final proposal](docs/final-proposal.md) |
 | `diagrams/` | Mermaid: architecture, release flow, traceability, deployment flow |
 
 ## 1. Implementation steps
@@ -109,7 +109,7 @@ python scripts/validate_manifest.py
 python scripts/validate_uat_registry.py
 python scripts/validate_release.py                                   # data-level checks
 python scripts/validate_release.py --verify-git \
-    --base-ref origin/main --release-ref origin/RP-2026-12-01 \
+    --base-ref origin/main --release-ref origin/RP01122026 \
     --audit-file audit/out/local.jsonl --output audit/out/release-validation.json
 python scripts/detect_test_merge.py --base origin/main --head origin/feature/payment --head-branch feature/payment
 python scripts/build_traceability.py --production-ref origin/main --pre-deployment --offline
@@ -165,11 +165,11 @@ Blocked release (Scenario A, contaminated):
 [ERROR] GIT/REJECTED_CONTENT_INCLUDED: 2 commit(s) of rejected feature REPORTING are in the release
 [ERROR] GIT/TEST_ARTIFACTS_INCLUDED: 4 foreign test-branch commit(s) are in the release
 [ERROR] GIT/UNATTRIBUTED_COMMITS: 3 commit(s) do not belong to any approved feature ...
-Release RP-2026-12-01: BLOCKED (3 error(s), ...)          exit code 1
+Release RP01122026: BLOCKED (3 error(s), ...)          exit code 1
 ```
 Approved release:
 ```
-Release RP-2026-12-01: APPROVED (0 error(s), ...)          exit code 0
+Release RP01122026: APPROVED (0 error(s), ...)          exit code 0
 ```
 Detection:
 ```
@@ -209,8 +209,8 @@ Real reports, never hand-written samples: run `python demo/setup_demo.py` and th
 - [ ] Actions pinned to commit SHAs; Dependabot enabled for `github-actions` and `pip`
 - [ ] GHES version confirmed for rulesets (`allowed_merge_methods`) and artifact actions v4
 - [ ] Existing branch protection exported (rollback)
-- [ ] Rulesets applied: `main` (2 approvals), `stage` (1), `test` (checks), `RS-*`/`RP-*` (push and creation restricted), `feature/**` (no force push)
-- [ ] Merge commits only on `test`, `RS-*`, `RP-*`, `stage`, `main`; linear history **off**
+- [ ] Rulesets applied: `main` (2 approvals), `stage` (1), `test` (checks), `RS*`/`RP*` (push and creation restricted), `feature/**` (no force push)
+- [ ] Merge commits only on `test`, `RS*`, `RP*`, `stage`, `main`; linear history **off**
 - [ ] Required status check names verified on a test PR
 - [ ] `production` environment: required reviewers, prevent self-review, `main` only
 - [ ] `deploy/deploy.sh` integrated and tested in a non-production environment
