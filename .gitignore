@@ -24,8 +24,13 @@ audit/out/
 credentials*.json
 
 # Editors / OS
+# Office lock files, present while a .pptx or .docx is open
+~$*
 .idea/
 .vscode/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Acceptance evidence (demo/run_acceptance.py) - attach to the review, do not commit
+acceptance-evidence/

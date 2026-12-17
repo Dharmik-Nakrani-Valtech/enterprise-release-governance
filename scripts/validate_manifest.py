@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from governance_common import (  # noqa: E402
     DEFAULT_MANIFEST, EXIT_AUDIT_FAILURE, EXIT_OK, EXIT_USAGE_OR_INFRA, EXIT_VALIDATION_FAILED,
     MANIFEST_SCHEMA, AuditError, AuditLogger, DataLoadError, ValidationResult, annotate,
-    load_yaml_file, parse_timestamp, schema_errors, utc_now, write_json,
+    STAGE_RELEASE_GLOB, load_yaml_file, parse_timestamp, release_base_branch, release_name_problem, schema_errors,
+    utc_now, write_json,
 )
 
 CLOCK_SKEW_SECONDS = 300
@@ -40,8 +41,11 @@ def normalize_manifest(data: dict[str, Any]) -> dict[str, Any]:
     result = dict(data)
     result["approved_features"] = normalize_features(data.get("approved_features"))
     result["rejected_features"] = normalize_features(data.get("rejected_features"))
-    result.setdefault("integration_branches", ["test"])
-    result.setdefault("strict_merges", False)
+    # stage is the base of an RS release, so it is foreign only to Production releases.
+    result.setdefault("integration_branches", [b for b in ("test", "stage") if b != data.get("base_branch")])
+    result.setdefault("integration_branch_patterns", [STAGE_RELEASE_GLOB])
+    result.setdefault("uat_branches", ["stage", STAGE_RELEASE_GLOB])
+    result.setdefault("strict_merges", True)
     return result
 
 
@@ -75,8 +79,19 @@ def validate_manifest_data(raw: Any, schema_path: Path = MANIFEST_SCHEMA) -> tup
     if manifest.get("release_branch") and base == manifest.get("release_branch"):
         result.error("CONFLICT: release_branch must differ from base_branch")
     release_id = manifest.get("release_id")
-    if release_id and manifest.get("release_branch") and release_id not in manifest["release_branch"]:
-        result.warn(f"NAMING: release_branch '{manifest['release_branch']}' does not contain release_id '{release_id}'")
+    if isinstance(release_id, str) and (problem := release_name_problem(release_id)):
+        result.error(f"NAMING: {problem}")
+    expected_base = release_base_branch(release_id) if isinstance(release_id, str) else None
+    if expected_base and base and base != expected_base:
+        result.error(f"BASE: {release_id} is cut from '{expected_base}' (RS releases from stage, RP releases from "
+                     f"main); base_branch is '{base}'")
+    if release_id and manifest.get("release_branch") and manifest["release_branch"] != release_id:
+        result.error(f"NAMING: release_branch '{manifest['release_branch']}' must equal release_id '{release_id}' "
+                     "(Stage releases are branch RSDDMMYYYY, Production releases RPDDMMYYYY)")
+    if manifest.get("release_branch") and manifest["release_branch"] in integration:
+        result.error("CONFLICT: release_branch cannot be listed as an integration branch")
+    if manifest.get("strict_merges") is False:
+        result.warn("CONFIG: strict_merges is false - merge commits that add content beyond their parents only warn")
     if not integration:
         result.warn("CONFIG: no integration_branches declared; foreign test artifact detection is disabled")
 

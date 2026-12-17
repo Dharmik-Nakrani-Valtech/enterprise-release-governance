@@ -18,7 +18,7 @@
       "evidence": [
         { "type": "test-report", "uri": "https://evidence.example.com/uat/PAYMENT/2.2.0/report.html", "sha256": "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a" }
       ],
-      "comments": "Released in RP-2026-11-01"
+      "comments": "Released in RP01112026"
     },
     {
       "entry_id": "UAT-0002",
@@ -85,7 +85,7 @@
       "evidence": [
         { "type": "defect-report", "uri": "https://evidence.example.com/uat/REPORTING/1.1.0/DEF-881.html" }
       ],
-      "comments": "Export totals incorrect (DEF-881). Blocked from RP-2026-12-01."
+      "comments": "Export totals incorrect (DEF-881). Blocked from RP01122026."
     }
   ]
 }

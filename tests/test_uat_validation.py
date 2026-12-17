@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
 
 from governance_common import DEFAULT_REGISTRY, load_json_file
 from validate_uat_registry import effective_entry, load_and_validate_registry, main, validate_registry_data

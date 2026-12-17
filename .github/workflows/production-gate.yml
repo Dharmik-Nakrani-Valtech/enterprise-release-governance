@@ -10,6 +10,10 @@
 #                        "production" environment (required reviewers), then record the
 #                        deployment and final traceability.
 # Required status check on main: "Production Gate / gate"
+#
+# Trusted tooling: on pull requests the validators, schemas and dependencies are taken from the PR's
+# BASE commit (.governance-tools/), never from the PR itself. A PR cannot weaken the gate that judges
+# it; changes to scripts/ or schemas/ take effect only after they are merged through their own review.
 name: Production Gate
 
 on:
@@ -26,13 +30,22 @@ on:
 permissions:
   contents: read
 
+# One queue per PR, so a deployment waiting for environment approval never blocks other PRs' gate checks,
+# and a single queue for main (push / dispatch) so two deployments never run at the same time.
+# cancel-in-progress is false: an in-flight production decision is never cancelled.
 concurrency:
-  group: production-gate
-  cancel-in-progress: false      # never cancel an in-flight production decision
+  group: production-gate-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
+  cancel-in-progress: false
 
 env:
   AUDIT_DIR: audit/out
   PYTHONUNBUFFERED: "1"
+  TOOLS: .governance-tools/scripts
+  MANIFEST: release-data/release-manifest.yaml
+  REGISTRY: release-data/uat-registry.json
+  # The approver allow-list is read from the TRUSTED copy (PR base), never from the PR under review:
+  # a PR cannot add its own approver and use it in the same change.
+  APPROVERS: .governance-tools/release-data/uat-approvers.json
 
 jobs:
   gate:
@@ -43,17 +56,31 @@ jobs:
       pull-requests: read       # traceability: verify PRs that carried each approved commit
     outputs:
       production_ref: ${{ steps.refs.outputs.production_ref }}
+      base_ref: ${{ steps.refs.outputs.base_ref }}
       release_id: ${{ steps.release.outputs.release_id }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check out trusted governance tooling
+        uses: actions/checkout@v4
+        with:
+          # PR: the reviewed base commit. push/dispatch: the commit itself is already on main (reviewed).
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: .governance-tools
+          sparse-checkout: |
+            scripts
+            schemas
+            release-data
+            requirements.txt
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt
+          cache-dependency-path: .governance-tools/requirements.txt
+      - run: pip install -r .governance-tools/requirements.txt
 
       - name: Determine verification range
         id: refs
@@ -71,6 +98,10 @@ jobs:
               echo "production_ref=$PR_HEAD_SHA" >> "$GITHUB_OUTPUT"
               echo "base_ref=$PR_BASE_SHA"       >> "$GITHUB_OUTPUT" ;;
             push)
+              # An all-zero "before" (branch re-created) has no history: fall back to the first parent.
+              if [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+                PUSH_BEFORE="$(git rev-parse "$PUSH_SHA^1")"
+              fi
               echo "production_ref=$PUSH_SHA"    >> "$GITHUB_OUTPUT"
               echo "base_ref=$PUSH_BEFORE"       >> "$GITHUB_OUTPUT" ;;
             workflow_dispatch)
@@ -83,9 +114,12 @@ jobs:
       - name: Release id
         id: release
         run: |
+          # Same strict loader as the validators (duplicate keys rejected).
           python - <<'PY' >> "$GITHUB_OUTPUT"
-          import yaml
-          print("release_id=" + yaml.safe_load(open("release-data/release-manifest.yaml"))["release_id"])
+          import os, sys
+          sys.path.insert(0, os.environ["TOOLS"])
+          from governance_common import load_yaml_file
+          print("release_id=" + load_yaml_file(os.environ["MANIFEST"])["release_id"])
           PY
 
       - name: Block non-release sources
@@ -93,7 +127,21 @@ jobs:
         env:
           HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
-          python scripts/detect_test_merge.py --check-branches --base-branch main --head-branch "$HEAD_BRANCH" \
+          python "$TOOLS/detect_test_merge.py" --check-branches --base-branch main --head-branch "$HEAD_BRANCH" \
+            --audit-file "$AUDIT_DIR/production-gate.jsonl" --audit-required
+
+      - name: UAT registry history and approvers (append-only vs. the previous main)
+        env:
+          BASE_REF: ${{ steps.refs.outputs.base_ref }}
+          SUBMITTER: ${{ github.event.pull_request.user.login || github.actor }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/baseline"
+          args=(--registry "$REGISTRY" --approvers "$APPROVERS" --submitter "$SUBMITTER")
+          if git cat-file -e "$BASE_REF:$REGISTRY" 2>/dev/null; then
+            git show "$BASE_REF:$REGISTRY" > "$RUNNER_TEMP/baseline/uat-registry.json"
+            args+=(--baseline "$RUNNER_TEMP/baseline/uat-registry.json")
+          fi
+          python "$TOOLS/validate_uat_registry.py" "${args[@]}" \
             --audit-file "$AUDIT_DIR/production-gate.jsonl" --audit-required
 
       - name: Release validation (content, UAT, manifest integrity)
@@ -101,20 +149,38 @@ jobs:
           PRODUCTION_REF: ${{ steps.refs.outputs.production_ref }}
           BASE_REF: ${{ steps.refs.outputs.base_ref }}
           EXPECTED_BRANCH: ${{ github.event.pull_request.head.ref }}
+          RELEASE_ACTOR: ${{ github.event.pull_request.user.login }}
         run: |
-          args=(--verify-git --repo . --base-ref "$BASE_REF" --release-ref "$PRODUCTION_REF")
+          args=(--manifest "$MANIFEST" --registry "$REGISTRY" --approvers "$APPROVERS" --require-registry-pin
+                --require-approval-metadata --expected-target production
+                --verify-git --repo . --base-ref "$BASE_REF" --release-ref "$PRODUCTION_REF")
           [ -n "$EXPECTED_BRANCH" ] && args+=(--expected-release-branch "$EXPECTED_BRANCH")
-          python scripts/validate_release.py "${args[@]}" \
+          # created_by in the manifest must be the person who opened the RP pull request.
+          [ -n "$RELEASE_ACTOR" ] && args+=(--release-actor "$RELEASE_ACTOR")
+          python "$TOOLS/validate_release.py" "${args[@]}" \
             --audit-file "$AUDIT_DIR/production-gate.jsonl" --audit-required \
             --output "$AUDIT_DIR/production-gate-validation.json"
+
+      - name: Release integrity certificate (independent re-check)
+        env:
+          PRODUCTION_REF: ${{ steps.refs.outputs.production_ref }}
+        run: |
+          # Re-checks the per-commit proof from git alone, with code that did not produce it (Task 5).
+          python "$TOOLS/verify_release_certificate.py" --repo . \
+            --certificate "$AUDIT_DIR/production-gate-validation.json" --expect-release-ref "$PRODUCTION_REF" \
+            --audit-file "$AUDIT_DIR/production-gate.jsonl" --audit-required \
+            --output "$AUDIT_DIR/release-certificate-check.json"
 
       - name: Traceability (pre-deployment)
         env:
           PRODUCTION_REF: ${{ steps.refs.outputs.production_ref }}
+          BASE_REF: ${{ steps.refs.outputs.base_ref }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          python scripts/build_traceability.py --repo . --production-ref "$PRODUCTION_REF" \
-            --pre-deployment \
+          # Every commit the release adds -> release -> feature -> PR -> UAT approval -> authorised approver.
+          python "$TOOLS/build_traceability.py" --manifest "$MANIFEST" --registry "$REGISTRY" \
+            --approvers "$APPROVERS" --base-ref "$BASE_REF" --report-dir "$AUDIT_DIR/traceability" \
+            --repo . --production-ref "$PRODUCTION_REF" --pre-deployment \
             --audit-file "$AUDIT_DIR/production-gate.jsonl" --audit-required \
             --output "$AUDIT_DIR/traceability-pre-deployment.json"
 
@@ -126,10 +192,10 @@ jobs:
           PRODUCTION_REF: ${{ steps.refs.outputs.production_ref }}
         run: |
           result=BLOCKED; [ "$JOB_STATUS" = "success" ] && result=APPROVED
-          python scripts/create_audit_report.py --append "$AUDIT_DIR/production-gate-decision.jsonl" \
+          python "$TOOLS/create_audit_report.py" --append "$AUDIT_DIR/production-gate-decision.jsonl" \
             --action PRODUCTION_GATE --result "$result" --release-id "$RELEASE_ID" \
             --details "{\"production_ref\": \"$PRODUCTION_REF\", \"job_status\": \"$JOB_STATUS\"}"
-          python scripts/create_audit_report.py --input "$AUDIT_DIR" --release-id "$RELEASE_ID" \
+          python "$TOOLS/create_audit_report.py" --input "$AUDIT_DIR" --release-id "$RELEASE_ID" \
             --output "$AUDIT_DIR/production-gate-audit-report.json" --require-events
 
       - uses: actions/upload-artifact@v4
@@ -150,6 +216,7 @@ jobs:
     permissions:
       contents: read
       deployments: write
+      pull-requests: read       # final traceability looks up the PRs that carried each commit
     steps:
       - uses: actions/checkout@v4
         with:
@@ -161,6 +228,31 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: Confirm the checked-out commit is exactly the gated commit
+        env:
+          PRODUCTION_REF: ${{ needs.gate.outputs.production_ref }}
+        run: |
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$PRODUCTION_REF" ] || { echo "::error::checked out $head, gate approved $PRODUCTION_REF"; exit 1; }
+          git merge-base --is-ancestor "$PRODUCTION_REF" origin/main || { echo "::error::$PRODUCTION_REF is not on main"; exit 1; }
+      - name: Re-verify immediately before deployment
+        # The environment approval can wait hours or days after the gate ran. A UAT approval may have
+        # expired or been REVOKED in the meantime (registry on main is newer than the gated commit).
+        # Re-run the data-level release check against the CURRENT main registry: fail closed.
+        env:
+          PRODUCTION_REF: ${{ needs.gate.outputs.production_ref }}
+        run: |
+          mkdir -p "$AUDIT_DIR" "$RUNNER_TEMP/current"
+          git show "origin/main:release-data/uat-registry.json" > "$RUNNER_TEMP/current/uat-registry.json"
+          if ! cmp -s "$RUNNER_TEMP/current/uat-registry.json" release-data/uat-registry.json; then
+            echo "::warning::UAT registry on main changed after the gated commit; checking the newest decisions"
+          fi
+          python scripts/validate_release.py --manifest release-data/release-manifest.yaml \
+            --registry "$RUNNER_TEMP/current/uat-registry.json" --approvers release-data/uat-approvers.json \
+            --skip-registry-pin --expected-target production \
+            --audit-file "$AUDIT_DIR/deployment.jsonl" --audit-required \
+            --output "$AUDIT_DIR/pre-deploy-revalidation.json" \
+          || { echo "::error::Release no longer valid at deployment time (expired/revoked approval?) - deployment blocked"; exit 1; }
       - name: Deploy
         id: deploy
         env:
@@ -181,10 +273,13 @@ jobs:
         env:
           PRODUCTION_REF: ${{ needs.gate.outputs.production_ref }}
           DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
+          BASE_REF: ${{ needs.gate.outputs.base_ref }}
           DEPLOYMENT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python scripts/build_traceability.py --repo . --production-ref "$PRODUCTION_REF" \
+            --base-ref "$BASE_REF" --approvers release-data/uat-approvers.json \
+            --report-dir "$AUDIT_DIR/traceability-production" \
             --deployment-id "$DEPLOYMENT_ID" --deployment-environment production \
             --deployed-by "$GITHUB_ACTOR" --deployment-url "$DEPLOYMENT_URL" \
             --audit-file "$AUDIT_DIR/deployment.jsonl" --audit-required \

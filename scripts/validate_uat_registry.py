@@ -5,6 +5,7 @@ Usage:
     python scripts/validate_uat_registry.py [--registry release-data/uat-registry.json]
         [--baseline previous-registry.json]   # enforce append-only vs. the base branch
         [--submitter <github-login>]           # segregation of duties for new entries
+        [--approvers release-data/uat-approvers.json]  # who may record UAT decisions, per feature
         [--audit-file audit/out/uat.jsonl] [--output result.json]
 
 Exit codes: 0 valid, 1 invalid, 2 file missing/corrupt, 3 mandatory audit failed.
@@ -22,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from governance_common import (  # noqa: E402
     DEFAULT_REGISTRY, EXIT_AUDIT_FAILURE, EXIT_OK, EXIT_USAGE_OR_INFRA, EXIT_VALIDATION_FAILED,
     REGISTRY_SCHEMA, AuditError, AuditLogger, DataLoadError, ValidationResult, annotate,
-    canonical_json, load_json_file, parse_timestamp, schema_errors, utc_now, write_json,
+    canonical_json, iso, load_json_file, parse_timestamp, schema_errors, utc_now, write_json,
 )
 
 PASSED, FAILED, PENDING, REVOKED = "PASSED", "FAILED", "PENDING", "REVOKED"
@@ -138,7 +139,15 @@ def validate_registry_data(raw: Any, *, baseline: dict[str, Any] | None = None, 
     if baseline is not None:
         current = {e.get("entry_id"): e for e in entries}
         baseline_entries = [e for e in baseline.get("entries", []) if isinstance(e, dict)]
-        baseline_max = max((t for t in (_ts(e) for e in baseline_entries) if t), default=None)
+        # Latest recorded decision time per feature in the baseline. Ordering only matters within a
+        # feature (the effective decision is the latest one for that feature/version), so entries from
+        # parallel release branches for OTHER features are not treated as back-dated.
+        baseline_max: dict[str, Any] = {}
+        for e in baseline_entries:
+            t = _ts(e)
+            fid = e.get("feature_id")
+            if t and (fid not in baseline_max or t > baseline_max[fid]):
+                baseline_max[fid] = t
         for old in baseline_entries:
             new = current.get(old.get("entry_id"))
             if new is None:
@@ -150,8 +159,14 @@ def validate_registry_data(raw: Any, *, baseline: dict[str, Any] | None = None, 
             if entry.get("entry_id") in baseline_ids:
                 continue
             ts = _ts(entry)
-            if baseline_max and ts and ts < baseline_max:
-                result.warn(f"HISTORY: new entry {entry.get('entry_id')} is back-dated before the previous registry head")
+            feature_max = baseline_max.get(entry.get("feature_id"))
+            if feature_max and ts and ts < feature_max:
+                # Error, not warning: the effective decision is the LATEST timestamp, so a back-dated
+                # REVOKED/FAILED entry would silently lose to an existing PASSED (revocation ignored),
+                # and a back-dated PASSED could be slipped in "before" a known failure.
+                result.error(f"HISTORY: new entry {entry.get('entry_id')} for {entry.get('feature_id')} is back-dated "
+                             f"({entry.get('timestamp')}) before that feature's latest recorded decision "
+                             f"({iso(feature_max)}); record decisions with the current time")
             if submitter and str(entry.get("approver", {}).get("id", "")).lower() == submitter.lower():
                 result.error(f"SEGREGATION: {submitter} submitted entry {entry.get('entry_id')} naming themselves as approver")
     elif submitter:
@@ -160,8 +175,70 @@ def validate_registry_data(raw: Any, *, baseline: dict[str, Any] | None = None, 
     return result
 
 
+def validate_approvers_data(raw: Any) -> tuple[ValidationResult, dict[str, dict[str, Any]]]:
+    """Validate the approver allow-list and index it by approver id (lower-case)."""
+    result = ValidationResult()
+    index: dict[str, dict[str, Any]] = {}
+    if not isinstance(raw, dict) or not isinstance(raw.get("approvers"), list) or not raw["approvers"]:
+        result.error("APPROVERS: file must be an object with a non-empty 'approvers' list")
+        return result, index
+    for number, item in enumerate(raw["approvers"], start=1):
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or len(item["id"]) < 2:
+            result.error(f"APPROVERS: entry #{number} needs a string 'id'")
+            continue
+        features = item.get("features")
+        if not isinstance(features, list) or not features or not all(isinstance(f, str) for f in features):
+            result.error(f"APPROVERS: {item['id']} needs a non-empty 'features' list (feature ids or '*')")
+            continue
+        key = item["id"].lower()
+        if key in index:
+            result.error(f"APPROVERS: {item['id']} listed more than once")
+            continue
+        index[key] = {"id": item["id"], "features": set(features), "active": item.get("active", True) is not False}
+    return result, index
+
+
+def load_approvers(path: Path) -> tuple[ValidationResult, dict[str, dict[str, Any]]]:
+    try:
+        raw = load_json_file(path)
+    except DataLoadError as exc:
+        result = ValidationResult()
+        result.error(f"LOAD: approver allow-list unusable: {exc}")
+        return result, {}
+    return validate_approvers_data(raw)
+
+
+def approver_problem(approvers: dict[str, dict[str, Any]], approver_id: str, feature_id: str,
+                     *, require_active: bool) -> str | None:
+    """Return why `approver_id` may not decide on `feature_id`, or None when authorised."""
+    record = approvers.get(str(approver_id or "").lower())
+    if record is None:
+        return f"approver '{approver_id}' is not in the UAT approver allow-list"
+    if "*" not in record["features"] and feature_id not in record["features"]:
+        return f"approver '{approver_id}' is not authorised for feature {feature_id}"
+    if require_active and not record["active"]:
+        return f"approver '{approver_id}' is inactive and cannot record new decisions"
+    return None
+
+
+def check_entry_approvers(entries: list[dict[str, Any]], approvers: dict[str, dict[str, Any]],
+                          result: ValidationResult) -> None:
+    """Every NEW decision must name an active approver authorised for that feature.
+
+    PENDING entries only open a UAT cycle and are exempt.
+    """
+    for entry in entries:
+        if entry.get("status") == PENDING:
+            continue
+        problem = approver_problem(approvers, (entry.get("approver") or {}).get("id"), entry.get("feature_id"),
+                                   require_active=True)
+        if problem:
+            result.error(f"APPROVER: {entry.get('entry_id')}: {problem}")
+
+
 def load_and_validate_registry(path: Path, *, baseline_path: Path | None = None, submitter: str | None = None,
-                               schema_path: Path = REGISTRY_SCHEMA) -> tuple[ValidationResult, dict[str, Any] | None]:
+                               schema_path: Path = REGISTRY_SCHEMA, approvers_path: Path | None = None,
+                               ) -> tuple[ValidationResult, dict[str, Any] | None]:
     result = ValidationResult()
     try:
         raw = load_json_file(path)
@@ -175,6 +252,16 @@ def load_and_validate_registry(path: Path, *, baseline_path: Path | None = None,
         except DataLoadError as exc:
             result.error(f"LOAD: baseline registry unusable: {exc}")
     result.extend(validate_registry_data(raw, baseline=baseline, submitter=submitter, schema_path=schema_path))
+    if approvers_path is not None and isinstance(raw, dict):
+        approvers_result, approvers = load_approvers(approvers_path)
+        result.extend(approvers_result)
+        if approvers:
+            baseline_ids = {e.get("entry_id") for e in (baseline or {}).get("entries", []) if isinstance(e, dict)}
+            # With a baseline only the newly added entries are checked (an approver who later leaves does
+            # not invalidate history; revoke with a REVOKED entry instead). Without one, check everything.
+            new_entries = [e for e in raw.get("entries", []) if isinstance(e, dict)
+                           and e.get("entry_id") not in baseline_ids]
+            check_entry_approvers(new_entries, approvers, result)
     return result, raw if isinstance(raw, dict) else None
 
 
@@ -184,6 +271,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--schema", type=Path, default=REGISTRY_SCHEMA)
     parser.add_argument("--baseline", type=Path, help="registry from the target branch, for append-only enforcement")
     parser.add_argument("--submitter", help="login of the person proposing the change")
+    parser.add_argument("--approvers", type=Path,
+                        help="approver allow-list (release-data/uat-approvers.json); new decisions must name "
+                             "an active approver authorised for the feature")
     parser.add_argument("--audit-file", type=Path)
     parser.add_argument("--audit-required", action="store_true")
     parser.add_argument("--output", type=Path)
@@ -197,7 +287,8 @@ def main(argv: list[str] | None = None) -> int:
         annotate("warning", f"Baseline {args.baseline} not found (new registry?); append-only check skipped")
 
     result, registry = load_and_validate_registry(args.registry, baseline_path=baseline,
-                                                  submitter=args.submitter, schema_path=args.schema)
+                                                  submitter=args.submitter, schema_path=args.schema,
+                                                  approvers_path=args.approvers)
     try:
         audit = AuditLogger(args.audit_file, required=args.audit_required, source="validate_uat_registry")
         audit.log("UAT_REGISTRY_VALIDATION", "PASSED" if result.valid else "FAILED",

@@ -1,0 +1,7 @@
+# Governance data is hashed (uat_registry_sha256 pin, audit chain): its bytes must be identical on every
+# checkout. Without this, a Windows clone with core.autocrlf=true rewrites LF -> CRLF and the pin no longer matches.
+* text=auto eol=lf
+release-data/** text eol=lf
+schemas/** text eol=lf
+*.sh text eol=lf
+.githooks/* text eol=lf

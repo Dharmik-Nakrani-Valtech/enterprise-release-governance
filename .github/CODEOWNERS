@@ -1,13 +1,24 @@
 # Governance-critical paths. Combine with "Require review from Code Owners" in
 # branch protection so these files cannot change without the owning team.
-# Replace "your-org" with your GitHub Enterprise organisation slug.
+# Later rules override earlier ones: the most specific path must come last.
 
 *                                   @AGCO-OneDigital/platform-engineering
 
+# Governance data
 /release-data/release-manifest.yaml @AGCO-OneDigital/release-managers
 /release-data/uat-registry.json     @AGCO-OneDigital/uat-leads
+# Who may approve UAT is a security decision, not a UAT-lead decision:
+# UAT leads must not be able to add themselves or others as approvers.
+/release-data/uat-approvers.json    @AGCO-OneDigital/security-engineering
+
+# Governance engine, its contracts and its tests (weakening a test weakens a control)
 /schemas/                           @AGCO-OneDigital/release-managers @AGCO-OneDigital/security-engineering
 /scripts/                           @AGCO-OneDigital/release-managers @AGCO-OneDigital/security-engineering
+/tests/                             @AGCO-OneDigital/release-managers @AGCO-OneDigital/security-engineering
+/requirements.txt                   @AGCO-OneDigital/security-engineering
 /.github/                           @AGCO-OneDigital/release-managers @AGCO-OneDigital/security-engineering
-/hooks/                             @AGCO-OneDigital/platform-engineering
+
+# Deployment integration and developer hooks
+/deploy/                            @AGCO-OneDigital/platform-engineering @AGCO-OneDigital/security-engineering
+/.githooks/                         @AGCO-OneDigital/platform-engineering
 /docs/branch-protection.md          @AGCO-OneDigital/security-engineering

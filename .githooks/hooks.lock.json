@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0",
+  "generated_by": "python scripts/check_hooks.py --write-lock",
+  "hooks": {
+    "pre-push": {
+      "version": "4",
+      "sha256": "8de42f01c5ad7f420313f1f9f8ccd6ba48cdd52e6779f686769929a35ad4454b"
+    },
+    "post-merge": {
+      "version": "4",
+      "sha256": "9bed1d77e3b8afccdfe97924958a5a41326ba22f4beae8a4baf45dd05712b712"
+    }
+  },
+  "support_files": {
+    "_hook_audit.sh": {
+      "version": "4",
+      "sha256": "67b7766386a47cf8fbd5de0e6e3faf7cc8cd2f9cfd18e625380e520c88054460"
+    }
+  }
+}

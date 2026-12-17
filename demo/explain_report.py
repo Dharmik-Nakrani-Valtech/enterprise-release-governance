@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 LABELS = {
-    "rejected_included": "Code from a feature that FAILED UAT",
+    "rejected_included": "Code from a feature that is NOT approved (failed, revoked or pending UAT)",
     "test_artifacts_included": "Merges or temporary code that exist only on the test branch",
     "unattributed_commits": "Commits no UAT approval covers",
     "cherry_picks": "Rejected changes copied under a new commit ID",
