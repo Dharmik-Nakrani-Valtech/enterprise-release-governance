@@ -6,7 +6,7 @@ Diagram: [diagrams/hook-framework.mmd](../diagrams/hook-framework.mmd).
 
 | Part | File |
 |---|---|
-| Hooks | [.githooks/pre-push](../.githooks/pre-push), [.githooks/post-merge](../.githooks/post-merge) (version header `release-governance-hook-version: 3`) |
+| Hooks | [.githooks/pre-push](../.githooks/pre-push), [.githooks/post-merge](../.githooks/post-merge) (version header `release-governance-hook-version: 4`) |
 | Audit helper | [.githooks/_hook_audit.sh](../.githooks/_hook_audit.sh) (sourced, not executable) |
 | Expected state | [.githooks/hooks.lock.json](../.githooks/hooks.lock.json): version and sha256 per file |
 | Health and validation | [scripts/check_hooks.py](../scripts/check_hooks.py) |
@@ -16,7 +16,7 @@ Diagram: [diagrams/hook-framework.mmd](../diagrams/hook-framework.mmd).
 
 | Hook | When | Behaviour |
 |---|---|---|
-| `pre-push` | before a push | Blocks a push that carries a merge or squash of `test`, `stage` or `RS*` into a feature, RS or RP branch, and direct pushes to protected branches. Prints a safe recovery: a backup branch, then `git reset --keep <merge-sha>^1`, never a force push |
+| `pre-push` | before a push | Blocks a push that carries a merge or squash of `test`, `stage` or `RS[0-9]*` into a feature, RS or RP branch, and direct pushes to protected branches. Prints a safe recovery: a backup branch, then `git reset --keep <merge-sha>^1`, never a force push |
 | `post-merge` | after a local merge | Warns immediately when a shared branch was merged into a guarded branch, with the exact commit to reset to. Never blocks (exit 0) |
 
 Both use the Python detector when it is available and fall back to pure shell otherwise.
@@ -72,7 +72,7 @@ Every execution appends one JSON line to `<git-common-dir>/release-governance/ho
 
 ```json
 {"timestamp":"2026-12-01T09:12:44Z","hook":"pre-push","result":"BLOCKED","user":"dev","git_branch":"feature/payment",
- "hook_version":"3","mode":"python","exit_code":1,"details":"TEST_MERGE_DETECTED ..."}
+ "hook_version":"4","mode":"python","exit_code":1,"details":"TEST_MERGE_DETECTED ..."}
 ```
 
 `result` is one of `PASSED`, `BLOCKED`, `WARNING`, `SKIPPED` or `ERROR`. If the log cannot be written, the hook still

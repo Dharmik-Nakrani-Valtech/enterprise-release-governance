@@ -57,7 +57,7 @@ def test_every_clone_reaches_the_same_verdict(cluster, write_data):
     _, clones, s = cluster
     add_local_noise(clones, s)
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    for ref, expected in ((RELEASE_ID, "APPROVED"), (f"{RELEASE_ID}-BAD", "BLOCKED")):
+    for ref, expected in ((RELEASE_ID, "APPROVED"), (f"{RELEASE_ID}_BAD", "BLOCKED")):
         verdicts = {name: verdict(validate(c, mpath, rpath, ref)) for name, c in clones.items()}
         assert {v[0] for v in verdicts.values()} == {expected}, verdicts
         assert len({json.dumps(v) for v in verdicts.values()}) == 1, verdicts
@@ -178,7 +178,7 @@ def test_manual_event_that_exists_only_locally_is_an_error(cluster):
     _, clones, _ = cluster
     rm = clones["release_manager"]
     AuditLogger(rm.path / "audit/out/old-manual.jsonl", required=True, source="manual").log(
-        "RELEASE_REBUILT", "INFO", release=RELEASE_ID, details={"new": f"{RELEASE_ID}-R2"})
+        "RELEASE_REBUILT", "INFO", release=RELEASE_ID, details={"new": f"{RELEASE_ID}_R2"})
     report = check_clone_state(GitRepo(rm.path))
     assert not report["consistent"] and levels(report)["LOCAL_AUDIT_EVENT"] == "ERROR"
 

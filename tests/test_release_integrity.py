@@ -80,7 +80,7 @@ def test_independent_recheck_accepts_the_correct_release(scenario):
 # --------------------------------------------------------------------------- #
 def test_contaminated_release_certificate_names_every_foreign_commit(scenario):
     repo, s = scenario
-    report = prove(repo, s, f"{RELEASE_ID}-BAD")
+    report = prove(repo, s, f"{RELEASE_ID}_BAD")
     cert = report["certificate"]
     assert not report["valid"] and not cert["holds"]
     cls = classes(cert)
@@ -94,26 +94,26 @@ def test_contaminated_release_certificate_names_every_foreign_commit(scenario):
 
 def test_independent_recheck_rejects_the_contaminated_release(scenario):
     repo, s = scenario
-    check = recheck(repo, prove(repo, s, f"{RELEASE_ID}-BAD")["certificate"])
+    check = recheck(repo, prove(repo, s, f"{RELEASE_ID}_BAD")["certificate"])
     assert not check["verified"]
     assert {"CERT_NOT_PROVEN", "CERT_VIOLATION", "CERT_REJECTED_PRESENT", "CERT_TEST_PRESENT"} <= codes(check["errors"])
 
 
 def test_direct_commit_on_the_release_branch_is_unattributed(scenario):
     repo, s = scenario
-    repo.switch(f"{RELEASE_ID}-HACK", RELEASE_ID)
+    repo.switch(f"{RELEASE_ID}_HACK", RELEASE_ID)
     hack = repo.commit("hotpatch.py", "x\n", "quick fix")
     repo.switch("main")
-    cert = prove(repo, s, f"{RELEASE_ID}-HACK")["certificate"]
+    cert = prove(repo, s, f"{RELEASE_ID}_HACK")["certificate"]
     assert classes(cert)[hack] == "UNATTRIBUTED" and not cert["holds"]
 
 
 def test_governance_commit_is_certified_as_governance(scenario):
     repo, s = scenario
-    repo.switch(f"{RELEASE_ID}-GOV", RELEASE_ID)
+    repo.switch(f"{RELEASE_ID}_GOV", RELEASE_ID)
     gov = repo.commit("release-data/release-manifest.yaml", "release_id: x\n", "release: record manifest")
     repo.switch("main")
-    report = prove(repo, s, f"{RELEASE_ID}-GOV")
+    report = prove(repo, s, f"{RELEASE_ID}_GOV")
     assert report["valid"] and classes(report["certificate"])[gov] == "GOVERNANCE"
     assert recheck(repo, report["certificate"])["verified"]
 
@@ -130,7 +130,7 @@ def test_editing_the_certificate_without_its_digest_is_detected(scenario):
 
 def test_forged_contaminated_certificate_still_fails_from_git(scenario):
     repo, s = scenario
-    cert = prove(repo, s, f"{RELEASE_ID}-BAD")["certificate"]
+    cert = prove(repo, s, f"{RELEASE_ID}_BAD")["certificate"]
     entries = [{"sha": e["sha"], "class": "APPROVED", "features": ["PAYMENT"]} for e in cert["entries"]]
     check = recheck(repo, forge(cert, holds=True, entries=entries))
     assert "CERT_TAMPERED" not in codes(check["errors"])                 # the forger fixed the digest...
@@ -139,10 +139,10 @@ def test_forged_contaminated_certificate_still_fails_from_git(scenario):
 
 def test_forged_governance_claim_for_code_fails(scenario):
     repo, s = scenario
-    repo.switch(f"{RELEASE_ID}-HACK", RELEASE_ID)
+    repo.switch(f"{RELEASE_ID}_HACK", RELEASE_ID)
     hack = repo.commit("hotpatch.py", "x\n", "quick fix")
     repo.switch("main")
-    cert = prove(repo, s, f"{RELEASE_ID}-HACK")["certificate"]
+    cert = prove(repo, s, f"{RELEASE_ID}_HACK")["certificate"]
     entries = [dict(e, **{"class": "GOVERNANCE"}) if e["sha"] == hack else e for e in cert["entries"]]
     check = recheck(repo, forge(cert, holds=True, entries=entries))
     assert codes(check["errors"]) == {"CERT_GOVERNANCE_CLAIM"}
@@ -184,7 +184,7 @@ def test_release_manager_rechecks_the_gate_report_from_the_command_line(scenario
                               capture_output=True, text=True)
 
     results = {}
-    for ref in (RELEASE_ID, f"{RELEASE_ID}-BAD"):
+    for ref in (RELEASE_ID, f"{RELEASE_ID}_BAD"):
         out = tmp_path / f"{ref}.json"
         run("validate_release.py", "--manifest", str(mpath), "--registry", str(rpath), "--verify-git",
             "--repo", str(repo.path), "--base-ref", "main", "--release-ref", ref, "--output", str(out))
@@ -195,4 +195,4 @@ def test_release_manager_rechecks_the_gate_report_from_the_command_line(scenario
         event = json.loads(audit.read_text().splitlines()[-1])
         results[ref] = (proc.returncode, event["action"], event["result"])
     assert results[RELEASE_ID] == (0, "RELEASE_CERTIFICATE_VERIFICATION", "PASSED")
-    assert results[f"{RELEASE_ID}-BAD"] == (1, "RELEASE_CERTIFICATE_VERIFICATION", "FAILED")
+    assert results[f"{RELEASE_ID}_BAD"] == (1, "RELEASE_CERTIFICATE_VERIFICATION", "FAILED")

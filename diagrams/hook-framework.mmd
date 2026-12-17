@@ -1,7 +1,7 @@
 %% Hook health and validation framework (docs/hook-framework.md) - developer safety only
 flowchart TD
     subgraph REPO["Repository (committed)"]
-        HK[".githooks/pre-push<br/>.githooks/post-merge<br/>version header 3"]
+        HK[".githooks/pre-push<br/>.githooks/post-merge<br/>version header 4"]
         HA[".githooks/_hook_audit.sh<br/>audit helper"]
         LK[".githooks/hooks.lock.json<br/>version + sha256 per file"]
     end

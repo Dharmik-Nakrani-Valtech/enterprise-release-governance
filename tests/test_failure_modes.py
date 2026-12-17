@@ -75,10 +75,10 @@ def test_rebased_feature_without_new_uat_is_not_the_approved_version(scenario, w
     repo.switch("feature/customer"); repo.git("rebase", "-q", "--force-rebase", "main")
     monkeypatch.delenv("GIT_COMMITTER_DATE")
     assert repo.head() != s["C1"], "the rebase must create a new commit"
-    repo.switch(f"{RELEASE_ID}-REBASED", "main")
+    repo.switch(f"{RELEASE_ID}_REBASED", "main")
     repo.merge(s["P2"], "Release: merge PAYMENT 2.3.0"); repo.merge("feature/customer", "Release: merge CUSTOMER")
     repo.switch("main")
-    report = validate(repo, *write_data(make_manifest(), make_registry(s)), f"{RELEASE_ID}-REBASED")
+    report = validate(repo, *write_data(make_manifest(), make_registry(s)), f"{RELEASE_ID}_REBASED")
     assert report["status"] == "BLOCKED"
     assert {"MISSING_APPROVED_FEATURE", "UNATTRIBUTED_COMMITS"} <= codes(report["errors"])
 
@@ -92,9 +92,9 @@ def test_force_pushed_feature_keeps_the_approved_commit_releasable(scenario, wri
     repo.commit("payment.py", "rewritten\n", "PAYMENT: rewritten after force push")
     repo.switch("main")
     data = write_data(make_manifest(), make_registry(s))
-    assert validate(repo, *data, RELEASE_ID)["status"] == "APPROVED"   # P2 survives via RS* / stage
-    assemble(repo, f"{RELEASE_ID}-NEW", ["feature/payment", s["C1"]])
-    blocked = validate(repo, *data, f"{RELEASE_ID}-NEW")
+    assert validate(repo, *data, RELEASE_ID)["status"] == "APPROVED"   # P2 survives via RS[0-9]* / stage
+    assemble(repo, f"{RELEASE_ID}_NEW", ["feature/payment", s["C1"]])
+    blocked = validate(repo, *data, f"{RELEASE_ID}_NEW")
     assert blocked["status"] == "BLOCKED" and "UNATTRIBUTED_COMMITS" in codes(blocked["errors"])
 
 

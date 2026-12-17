@@ -171,17 +171,17 @@ def test_every_feature_passed_uat(scenario, write_data):
 def test_rejected_features_are_excluded(scenario, write_data):
     repo, s = scenario
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    report = _validate(repo, mpath, rpath, f"{RELEASE_ID}-BAD")
+    report = _validate(repo, mpath, rpath, f"{RELEASE_ID}_BAD")
     assert report["status"] == "BLOCKED" and "REJECTED_CONTENT_INCLUDED" in codes(report["errors"])
 
 
 def test_no_unidentified_change_is_included(scenario, write_data):
     repo, s = scenario
-    repo.switch(f"{RELEASE_ID}-HACK", RELEASE_ID)
+    repo.switch(f"{RELEASE_ID}_HACK", RELEASE_ID)
     repo.commit("hotpatch.py", "x\n", "quick fix directly on the release branch")
     repo.switch("main")
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    report = _validate(repo, mpath, rpath, f"{RELEASE_ID}-HACK")
+    report = _validate(repo, mpath, rpath, f"{RELEASE_ID}_HACK")
     assert report["status"] == "BLOCKED" and "UNATTRIBUTED_COMMITS" in codes(report["errors"])
 
 
@@ -203,4 +203,4 @@ def test_central_layer_runs_end_to_end_with_hooks_disabled(scenario, write_data)
     common = ["--manifest", str(mpath), "--registry", str(rpath), "--verify-git", "--repo", str(repo.path),
               "--base-ref", "main", "--require-approval-metadata", "--expected-target", "production"]
     assert cli("validate_release.py", *common, "--release-ref", RELEASE_ID) == 0
-    assert cli("validate_release.py", *common, "--release-ref", f"{RELEASE_ID}-BAD") == 1
+    assert cli("validate_release.py", *common, "--release-ref", f"{RELEASE_ID}_BAD") == 1

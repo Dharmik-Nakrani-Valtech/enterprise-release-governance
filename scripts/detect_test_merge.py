@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Detect merges of shared branches (`test`, `stage`, `RS*`) into feature branches, and other
+"""Detect merges of shared branches (`test`, `stage`, `RS[0-9]*`) into feature branches, and other
 forbidden branch flows.
 
 Branch model (client process):
-    main -> feature/*                      development
-    feature/* -> test                      QA on the shared Test environment
-    main + selected feature SHAs -> RSDDMMYYYY -> stage     Stage release, UAT on Stage
-    main + UAT-approved feature SHAs -> RPDDMMYYYY -> main  Production release
+    main -> <feature>                       development; a feature is any branch that is not
+                                            main, test, stage or a release branch
+    <feature> -> test                       QA on the shared Test environment
+    stage + selected features -> RSDDMMYYYY[_x] -> stage    Stage release (cut from stage), UAT on Stage
+    main + UAT-approved features -> RPDDMMYYYY[_x] -> main  Production release (cut from main)
 
 Modes
 -----
 CI range scan (authoritative, runs in GitHub Actions):
     python scripts/detect_test_merge.py --base <base-sha> --head <head-sha> \
-        --head-branch feature/payment [--integration-branch test --integration-branch stage --integration-branch 'RS*']
+        --head-branch feature/payment [--integration-branch test --integration-branch stage --integration-branch 'RS[0-9]*']
 
 PR branch policy (authoritative):
     python scripts/detect_test_merge.py --check-branches --base-branch feature/payment --head-branch test
@@ -36,7 +37,6 @@ Exit codes: 0 clean, 1 forbidden flow detected, 2 infrastructure error.
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import json
 import re
 import sys
@@ -47,8 +47,10 @@ from typing import Any, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from governance_common import (  # noqa: E402
-    EXIT_OK, EXIT_USAGE_OR_INFRA, EXIT_VALIDATION_FAILED, ZERO_SHA, AuditError, AuditLogger,
-    GitRepo, GovernanceError, annotate, current_actor, expand_branches, recovery_for, ref_candidates, write_json,
+    EXIT_OK, EXIT_USAGE_OR_INFRA, EXIT_VALIDATION_FAILED, FEATURE, PROD_RELEASE, PROD_RELEASE_GLOB, STAGE_RELEASE,
+    RELEASE_NAME_FORMAT, STAGE_RELEASE_GLOB, ZERO_SHA, AuditError, AuditLogger, GitRepo, GovernanceError, annotate, branch_kind,
+    current_actor, expand_branches, recovery_for, ref_candidates, release_base_branch, release_name_problem,
+    write_json,
     write_step_summary,
 )
 from reverse_merge import build_incident, summary_lines  # noqa: E402
@@ -56,24 +58,36 @@ from reverse_merge import build_incident, summary_lines  # noqa: E402
 CRITICAL, HIGH, MEDIUM, INFO = "CRITICAL", "HIGH", "MEDIUM", "INFO"
 SEVERITY_RANK = {INFO: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3}
 
-# Branch policy: which heads may be merged into which bases.
-# A base pattern maps to (allowed_head_patterns, forbidden_head_patterns).
+# Branch policy: which kinds of head may be merged into which kind of base (see governance_common.branch_kind).
+# A feature is any branch that is not main, test, stage or a release branch, so teams keep their names.
 BRANCH_POLICY: dict[str, dict[str, list[str]]] = {
-    # Production releases only: RPDDMMYYYY[-SUFFIX] (hotfixes too, e.g. RP03122026-HF1).
-    "main":      {"allowed": ["RP*"], "forbidden": []},
-    # Stage releases only: RSDDMMYYYY[-SUFFIX]; UAT runs on stage.
-    "stage":     {"allowed": ["RS*"], "forbidden": []},
-    "test":      {"allowed": ["feature/*", "bugfix/*", "hotfix/*"], "forbidden": []},
-    # Release branches are assembled from main plus exact feature commits - never from shared branches
-    # or from another release branch (an RS branch contains features that may fail UAT).
-    "RS*":      {"allowed": ["feature/*", "bugfix/*", "hotfix/*", "main"], "forbidden": ["test", "stage", "RP*"]},
-    "RP*":      {"allowed": ["feature/*", "bugfix/*", "hotfix/*", "main"], "forbidden": ["test", "stage", "RS*"]},
-    "feature/*": {"allowed": [], "forbidden": ["test", "stage", "RS*", "RP*", "hotfix/*"]},
+    # Production releases only: RPDDMMYYYY[_SUFFIX] (hotfixes too, e.g. RP14122026_HOTFIX).
+    "main":          {"allowed": [PROD_RELEASE], "forbidden": []},
+    # Stage releases only: RSDDMMYYYY[_SUFFIX]; UAT runs on stage.
+    "stage":         {"allowed": [STAGE_RELEASE], "forbidden": []},
+    "test":          {"allowed": [FEATURE], "forbidden": []},
+    # A Stage release is cut from stage (bringing stage up to date is allowed) plus selected features.
+    STAGE_RELEASE:   {"allowed": [FEATURE, "stage", "main"], "forbidden": ["test", STAGE_RELEASE, PROD_RELEASE]},
+    # A Production release is cut from main plus UAT-approved features - never stage, test or an RS branch
+    # (an RS branch contains features that may fail UAT).
+    PROD_RELEASE:    {"allowed": [FEATURE, "main"], "forbidden": ["test", "stage", STAGE_RELEASE, PROD_RELEASE]},
+    FEATURE:         {"allowed": [FEATURE, "main"], "forbidden": ["test", "stage", STAGE_RELEASE, PROD_RELEASE]},
 }
 PROTECTED_DIRECT_PUSH = ["main", "stage", "test"]
-# Branches whose content must never include a shared branch (checked by the hooks).
-GUARDED_BRANCHES = ("feature/*", "bugfix/*", "hotfix/*", "RS*", "RP*")
-DEFAULT_INTEGRATION = ["test", "stage", "RS*"]
+# Branches whose content must never include a shared branch (checked by the hooks): everything but main/test/stage.
+GUARDED_KINDS = (FEATURE, STAGE_RELEASE, PROD_RELEASE)
+DEFAULT_INTEGRATION = ["test", "stage", STAGE_RELEASE_GLOB]
+
+
+def integration_for(head_branch: str | None, integration: Sequence[str]) -> list[str]:
+    """Shared branches whose content is foreign to `head_branch`. stage is the base of an RS release, not foreign."""
+    if head_branch and branch_kind(head_branch) == STAGE_RELEASE:
+        return [b for b in integration if b != "stage"]
+    return list(integration)
+
+
+def is_guarded(branch: str) -> bool:
+    return bool(branch) and branch_kind(branch) in GUARDED_KINDS
 
 
 @dataclass
@@ -85,42 +99,42 @@ class Finding:
     details: dict[str, Any] = field(default_factory=dict)
 
 
-def _match(name: str, patterns: Sequence[str]) -> bool:
-    return any(fnmatch.fnmatchcase(name, p) for p in patterns)
-
-
 def _feature_root(branch: str) -> str:
-    """feature/payment/api -> feature/payment ; feature/payment-hotfix -> feature/payment-hotfix"""
+    """feature/payment/api -> feature/payment ; feature_us_2401345 -> feature_us_2401345"""
     parts = branch.split("/")
     return "/".join(parts[:2]) if len(parts) >= 2 else branch
 
 
 def check_branch_pair(base_branch: str, head_branch: str) -> list[Finding]:
     findings: list[Finding] = []
-    for base_pattern, rule in BRANCH_POLICY.items():
-        if not fnmatch.fnmatchcase(base_branch, base_pattern):
-            continue
-        if _match(head_branch, rule["forbidden"]):
-            findings.append(Finding("FORBIDDEN_BRANCH_FLOW", CRITICAL,
-                                    f"Merging '{head_branch}' into '{base_branch}' is forbidden "
-                                    "(would import unapproved/foreign code into a feature)"))
-        if rule["allowed"] and not _match(head_branch, rule["allowed"]):
-            findings.append(Finding("FORBIDDEN_BRANCH_FLOW", CRITICAL,
-                                    f"'{base_branch}' only accepts {rule['allowed']}; got '{head_branch}'"))
-        if base_pattern == "feature/*" and head_branch.startswith("feature/") \
-                and not head_branch.startswith(_feature_root(base_branch) + "/") \
-                and not base_branch.startswith(head_branch + "/") \
-                and head_branch != base_branch:
-            findings.append(Finding("FOREIGN_FEATURE_FLOW", HIGH,
-                                    f"Merging another team's feature '{head_branch}' into '{base_branch}' "
-                                    "couples release decisions; use main as the integration point"))
-        break
+    base_kind, head_kind = branch_kind(base_branch), branch_kind(head_branch)
+    rule = BRANCH_POLICY[base_kind]
+    if head_kind in rule["forbidden"]:
+        findings.append(Finding("FORBIDDEN_BRANCH_FLOW", CRITICAL,
+                                f"Merging '{head_branch}' into '{base_branch}' is forbidden "
+                                "(would import unapproved/foreign code)"))
+    elif rule["allowed"] and head_kind not in rule["allowed"]:
+        hint = f" ({RELEASE_NAME_FORMAT})" if set(rule["allowed"]) & {STAGE_RELEASE, PROD_RELEASE} else ""
+        findings.append(Finding("FORBIDDEN_BRANCH_FLOW", CRITICAL,
+                                f"'{base_branch}' only accepts {', '.join(rule['allowed'])} branches{hint}; "
+                                f"got '{head_branch}'"))
+    # A release branch must carry a valid name before it can reach stage or main (branch-name guard).
+    for name, kind in ((head_branch, head_kind), (base_branch, base_kind)):
+        if kind in (STAGE_RELEASE, PROD_RELEASE) and (problem := release_name_problem(name, kind)):
+            findings.append(Finding("INVALID_RELEASE_NAME", CRITICAL, problem))
+    if base_kind == FEATURE and head_kind == FEATURE and head_branch != base_branch \
+            and not head_branch.startswith(_feature_root(base_branch) + "/") \
+            and not base_branch.startswith(head_branch + "/"):
+        findings.append(Finding("FOREIGN_FEATURE_FLOW", HIGH,
+                                f"Merging another team's feature '{head_branch}' into '{base_branch}' "
+                                "couples release decisions; use main as the integration point"))
     return findings
 
 
 def _name_re(name: str) -> str:
-    """Branch name or glob (RS*) -> regex fragment."""
-    return re.escape(name).replace(r"\*", "[^'\\s]*").replace(r"\?", "[^'\\s]")
+    """Branch name or glob (RS[0-9]*) -> regex fragment."""
+    return (re.escape(name).replace(r"\[0\-9\]", "[0-9]")
+            .replace(r"\*", "[^'\\s]*").replace(r"\?", "[^'\\s]"))
 
 
 def _merge_message_re(integration_branches: Sequence[str]) -> re.Pattern[str]:
@@ -153,13 +167,15 @@ def detect_in_range(repo: GitRepo, base: str, head: str, *, integration_branches
     # Only the first-parent chain is used: a commit that reached another feature branch through a
     # merge (for example a second branch that also merged test) must not hide temporary test code.
     own_refs = {f"refs/heads/{head_branch}", f"refs/remotes/origin/{head_branch}"} if head_branch else set()
-    feature_prefixes = ["refs/remotes/origin/feature/"] if repo.central_refs else \
-        ["refs/heads/feature/", "refs/remotes/origin/feature/"]
-    other_feature_tips = [sha for name, sha in repo.refs(feature_prefixes).items() if name not in own_refs]
+    branch_prefixes = ["refs/remotes/origin/"] if repo.central_refs else ["refs/heads/", "refs/remotes/origin/"]
+    other_feature_tips = [sha for name, sha in repo.refs(branch_prefixes).items()
+                          if name not in own_refs and not name.endswith("/HEAD")
+                          and branch_kind(name.removeprefix("refs/remotes/origin/").removeprefix("refs/heads/")) == FEATURE]
     feature_owned: set[str] = set()
     for tip_sha in set(other_feature_tips):
         feature_owned.update(repo.rev_list([tip_sha], [base_sha], first_parent=True))
 
+    integration_branches = integration_for(head_branch, integration_branches)
     resolved, unavailable = expand_branches(repo, integration_branches, exclude=[head_branch or ""])
     for branch in unavailable:
         findings.append(Finding("INTEGRATION_REF_UNAVAILABLE", MEDIUM,
@@ -210,7 +226,7 @@ def detect_in_range(repo: GitRepo, base: str, head: str, *, integration_branches
             structural.add(commit)
             findings.append(Finding("TEST_SQUASH_DETECTED", CRITICAL,
                                     f"commit {commit[:12]} squashes {len(foreign)} commit(s) that exist only on a shared "
-                                    "branch (git merge --squash of test/stage/RS*)",
+                                    "branch (git merge --squash of test/stage/RS[0-9]*)",
                                     commit=commit, details={"squashed_foreign_commits": foreign[:25], "kind": "squash"}))
 
     pattern = _merge_message_re(integration_branches)
@@ -292,11 +308,11 @@ def hook_pre_push(repo: GitRepo, remote: str, stdin_lines: Sequence[str], integr
             all_findings.append(Finding("DIRECT_PUSH_PROTECTED", CRITICAL,
                                         f"direct push to '{branch}' is not allowed; open a pull request"))
             continue
-        if not any(fnmatch.fnmatchcase(branch, pattern) for pattern in GUARDED_BRANCHES):
+        if not is_guarded(branch):
             continue
         base = remote_sha if remote_sha != ZERO_SHA and repo.commit_exists(remote_sha) else None
-        if base is None:
-            _, base = repo.resolve_first(ref_candidates("main"))
+        if base is None:      # a new branch: compare with what it is cut from (stage for RS, main otherwise)
+            _, base = repo.resolve_first(ref_candidates(release_base_branch(branch) or "main"))
         if base is None:
             continue
         all_findings.extend(detect_in_range(repo, base, local_sha, integration_branches=integration,
@@ -310,7 +326,7 @@ def hook_pre_push(repo: GitRepo, remote: str, stdin_lines: Sequence[str], integr
 
 def hook_post_merge(repo: GitRepo, integration: Sequence[str], audit: AuditLogger) -> int:
     branch = repo.current_branch() or ""
-    if not any(fnmatch.fnmatchcase(branch, pattern) for pattern in GUARDED_BRANCHES):
+    if not is_guarded(branch):
         return EXIT_OK
     head = repo.resolve("HEAD")
     parents = repo.parents(head) if head else []

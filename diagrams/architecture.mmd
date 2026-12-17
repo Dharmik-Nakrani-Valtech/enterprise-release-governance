@@ -12,7 +12,7 @@ flowchart LR
     end
 
     subgraph GHE["GitHub Enterprise (authoritative)"]
-        BP["Rulesets: no force push / deletion, merge commits only<br/>main · stage · test · RS* · RP*"]
+        BP["Rulesets: no force push / deletion, merge commits only<br/>main · stage · test · RS[0-9]* · RP[0-9]*"]
         CO["CODEOWNERS<br/>release-managers · uat-leads · security · platform"]
         subgraph DATA["Governance data (versioned, reviewed)"]
             MAN["release-manifest.yaml<br/>release id · approved/rejected · approval metadata"]

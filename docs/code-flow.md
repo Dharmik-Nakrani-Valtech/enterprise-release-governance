@@ -27,7 +27,7 @@ flowchart TD
         PRV["pr-validation.yml<br/>every PR"]
         MV["manifest-validation.yml<br/>manifest changed"]
         UV["uat-validation.yml<br/>registry changed"]
-        RV["release-validation.yml<br/>RS* / RP* push, PR to stage or main"]
+        RV["release-validation.yml<br/>RS[0-9]* / RP[0-9]* push, PR to stage or main"]
         PG["production-gate.yml<br/>PR to main, push to main"]
         AP["audit-publish.yml<br/>after every workflow above"]
         GR["governance-record.yml<br/>manual button"]
@@ -61,7 +61,7 @@ audit logger.
 
 | When | File that runs | What it does | Result |
 |---|---|---|---|
-| After `git merge` or `git pull` | `.githooks/post-merge` → `scripts/detect_test_merge.py` | Checks whether `test`, `stage` or `RS*` was merged in | Warning with the exact undo command. Never blocks |
+| After `git merge` or `git pull` | `.githooks/post-merge` → `scripts/detect_test_merge.py` | Checks whether `test`, `stage` or `RS[0-9]*` was merged in | Warning with the exact undo command. Never blocks |
 | Before `git push` | `.githooks/pre-push` → `scripts/detect_test_merge.py` | Same check, plus direct pushes to protected branches | **Push blocked** |
 | Every hook run | `.githooks/_hook_audit.sh` | Writes one line to `.git/release-governance/hook-audit.jsonl` | Local log only, never evidence |
 
@@ -75,10 +75,11 @@ Production: the GitHub checks below always run.
 | **Any PR** opened or updated | `pr-validation.yml` | 1. `detect_test_merge.py --check-branches` (is this branch flow allowed?)<br/>2. `detect_test_merge.py` (does the PR carry `test` content?)<br/>3. `validate_manifest.py`<br/>4. `validate_uat_registry.py` (append-only, approvers)<br/>5. `validate_release.py` (data cross-check)<br/>6. `check_hooks.py --verify-lock`, then all tests | The PR merge |
 | PR or push that **changes the manifest** | `manifest-validation.yml` | `validate_manifest.py`, then `validate_release.py` | The PR merge |
 | PR or push that **changes the UAT registry or approvers** | `uat-validation.yml` | `validate_uat_registry.py --submitter <PR author>` | The PR merge (also stops self-approval) |
-| Push to **`RS*` or `RP*`**, or a PR to `stage` or `main` | `release-validation.yml` | `validate_release.py --verify-git`, which calls `verify_release_contents.py` | The release PR |
+| Push to **`RS[0-9]*` or `RP[0-9]*`**, or a PR to `stage` or `main` | `release-validation.yml` | `validate_release.py --verify-git`, which calls `verify_release_contents.py` | The release PR |
 | **PR to `main`** (the RP release) | `production-gate.yml`, job `gate` | 1. `validate_uat_registry.py` against the previous `main`<br/>2. `validate_release.py --verify-git` (writes the certificate)<br/>3. `verify_release_certificate.py` (independent re-check)<br/>4. `build_traceability.py --pre-deployment`<br/>5. `create_audit_report.py` (records the gate decision) | Merge to `main` |
 | **Push to `main`** (after the RP merge) | `production-gate.yml`, `gate` then `deploy` | `gate` again, then waits for the **production reviewer's approval**, then:<br/>1. check the commit is exactly the gated one<br/>2. `validate_release.py` against the current registry<br/>3. `deploy/deploy.sh <sha>`<br/>4. `build_traceability.py` (final, with the deployment)<br/>5. `create_audit_report.py` (records the deployment) | The deployment |
 | **After any** workflow above finishes (pass or fail) | `audit-publish.yml` | `create_audit_report.py`: collects all events, checks the hash chain, publishes the report | Reports `AUDIT_GAP` if a run left no evidence |
+| Called as a job from the **release-branch CI** (`ci-release-branch.yml` in the application repository) | `governance-checks.yml` (reusable) | Branch guard (`detect_test_merge.py --check-branches`), test merge detection (`detect_test_merge.py`), release validation (`validate_release.py`). See [release-ci-integration.md](release-ci-integration.md) | The release PR |
 | **Someone presses "Run workflow"** | `governance-record.yml` | `create_audit_report.py --append` with the logged-in GitHub user | Records a manual decision, such as a recovery or an exception |
 
 The two checks that decide a release, `release-validation.yml` and `production-gate.yml`, run the scripts and
@@ -99,13 +100,13 @@ sequenceDiagram
     participant GH as GitHub Actions
 
     Dev->>Dev: git merge / git push (hooks: post-merge, pre-push)
-    Dev->>GH: PR feature/* → test
+    Dev->>GH: PR feature → test
     GH->>GH: pr-validation.yml (detect_test_merge.py ...)
-    RM->>GH: RSDDMMYYYY branch + manifest, PR → stage
+    RM->>GH: RSDDMMYYYY cut from stage + features + manifest, PR → stage
     GH->>GH: release-validation.yml (validate_release.py)
     UAT->>GH: PR adding the PASSED / FAILED decision to uat-registry.json
     GH->>GH: uat-validation.yml (validate_uat_registry.py)
-    RM->>GH: RPDDMMYYYY branch + manifest, PR → main
+    RM->>GH: RPDDMMYYYY cut from main + approved features + manifest, PR → main
     GH->>GH: release-validation.yml + production-gate.yml (gate)
     RM->>GH: merge the RP PR
     GH->>Rev: production environment asks for approval

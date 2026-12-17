@@ -18,7 +18,7 @@ on:
         type: choice
         options: [RECOVERY_COMPLETED, RECOVERY_APPROVED, RELEASE_REBUILT, INCIDENT_NOTE, EXCEPTION_APPROVED]
       release_id:
-        description: Release id (RSDDMMYYYY or RPDDMMYYYY[-SUFFIX])
+        description: Release id (RSDDMMYYYY or RPDDMMYYYY[_suffix])
         required: true
         type: string
       feature:
@@ -74,7 +74,7 @@ jobs:
           AUDIT_DIR: audit/out
         run: |
           set -euo pipefail
-          [[ "$RELEASE_ID" =~ ^R[SP][0-9]{8}(-[A-Z0-9]+)?$ ]] || { echo "::error::invalid release_id"; exit 1; }
+          [[ "$RELEASE_ID" =~ ^R[SP][0-9]{8}(_[A-Za-z0-9][A-Za-z0-9_-]*)?$ ]] || { echo "::error::invalid release_id"; exit 1; }
           # Inputs are passed as data (env), never interpolated into the script; details must be a JSON object.
           details="$(python -c 'import json,os,sys; d=json.loads(os.environ["DETAILS"]); assert isinstance(d,dict), "details must be a JSON object"; d["recorded_via"]="governance-record"; d["source_run"]=os.environ["GITHUB_RUN_ID"]; print(json.dumps(d))')"
           mkdir -p "$AUDIT_DIR"

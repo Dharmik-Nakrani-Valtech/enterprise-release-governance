@@ -93,7 +93,7 @@ Expected result: `Release RP01122026: APPROVED`, exit 0. INVENTORY is excluded b
 
 The same release built from the contaminated branch:
 ```bash
-V --release-ref RP01122026-BAD --output ../audit/release-bad.json --audit-file ../audit/demo.jsonl
+V --release-ref RP01122026_BAD --output ../audit/release-bad.json --audit-file ../audit/demo.jsonl
 python ../tools/explain_report.py ../audit/release-bad.json
 ```
 Expected result: `BLOCKED (4 errors)`. The plain-language explanation lists, by commit:

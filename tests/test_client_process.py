@@ -3,7 +3,7 @@
 Process:
     main -> feature/*                                   development
     feature/* -> test                                   QA (shared Test environment)
-    main + selected feature commits -> RSDDMMYYYY -> stage     Stage release; UAT runs on Stage
+    stage + selected feature commits -> RSDDMMYYYY -> stage    Stage release (cut from stage); UAT runs on Stage
     main + UAT-approved feature commits -> RPDDMMYYYY -> main  Production release
 
 Attacks marked xfail(strict=True) are KNOWN GAPS: they still succeed today. strict=True makes the suite fail
@@ -31,20 +31,21 @@ def codes(errors):
     return {e.split(":")[0].split("/")[-1] for e in errors}
 
 
-def validate(repo, mpath, rpath, ref, **kw):
-    return run_release_validation(mpath, rpath, verify_git=True, repo_path=repo.path, base_ref="main",
+def validate(repo, mpath, rpath, ref, base_ref="main", **kw):
+    return run_release_validation(mpath, rpath, verify_git=True, repo_path=repo.path, base_ref=base_ref,
                                   release_ref=ref, **kw)
 
 
 def deploy_to_stage(repo: GitSandbox, rs_name: str, shas: list[str]) -> None:
-    """Stage release: RS branch from main + selected commits, merged into stage (created if missing)."""
-    repo.switch(rs_name, "main")
-    for sha in shas:
-        repo.merge(sha, f"Stage release: merge {sha[:8]}")
+    """Stage release: RS branch cut from stage (created from main if missing) + selected commits, merged into stage."""
     try:
         repo.switch("stage")
     except RuntimeError:
         repo.switch("stage", "main")
+    repo.switch(rs_name, "stage")
+    for sha in shas:
+        repo.merge(sha, f"Stage release: merge {sha[:8]}")
+    repo.switch("stage")
     repo.merge(rs_name, f"Merge branch '{rs_name}' into stage")
     repo.switch("main")
 
@@ -61,7 +62,7 @@ def assemble(repo: GitSandbox, name: str, shas: list[str]) -> None:
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("base,head,allowed", [
     ("main", "RP01122026", True),
-    ("main", "RP01122026-HF1", True),
+    ("main", "RP01122026_HF1", True),
     ("stage", "RS19112026", True),
     ("test", "feature/payment", True),
     ("RS19112026", "feature/payment", True),
@@ -82,6 +83,92 @@ def assemble(repo: GitSandbox, name: str, shas: list[str]) -> None:
 def test_branch_policy_of_the_client_process(base, head, allowed):
     findings = check_branch_pair(base, head)
     assert (findings == []) is allowed, findings
+
+
+@pytest.mark.parametrize("base,head,allowed", [
+    # Confirmed flow (CI_Release_Branches_Proposal): RS is cut from stage, RP from main.
+    ("RS19112026", "stage", True),                          # bring the Stage release up to date with stage
+    ("RS19112026", "main", True),
+    ("RP01122026", "main", True),
+    ("RP01122026", "stage", False),
+    # Feature branches keep the team's free-form names.
+    ("test", "feature_us_2401345", True),
+    ("test", "us_2408262_apex_ppap", True),
+    ("RS19112026", "feature_us_2401345", True),
+    ("RP01122026", "add_salesforce_tables", True),
+    ("feature_us_2401345", "test", False),
+    ("feature_us_2401345", "stage", False),
+    ("feature_us_2401345", "RS19112026", False),
+    ("feature_us_2401345", "main", True),
+    # Release names: RS/RP + DDMMYYYY, optional _suffix; anything else cannot reach stage or main.
+    ("stage", "RS18112026_framework_changes", True),
+    ("main", "RP14122026_HOTFIX", True),
+    ("main", "RP_HOTFIX_26112026", False),
+    ("main", "RP_26112026_code_standardizing", False),
+    ("stage", "Rs18112026-framework-changes-bug-fix", False),
+    ("stage", "RS_2413601", False),
+    ("main", "RP32122026", False),                          # not a real date
+    ("main", "RP1412202", False),                           # 7 digits
+])
+def test_branch_policy_of_the_confirmed_flow(base, head, allowed):
+    findings = check_branch_pair(base, head)
+    assert (findings == []) is allowed, findings
+
+
+def test_free_form_feature_branch_that_merged_test_is_detected(scenario):
+    repo, s = scenario
+    repo.switch("us_2408262_apex_ppap", "main")
+    repo.commit("apex.py", "x = 1\n", "APEX: ppap")
+    repo.merge("test", "Merge branch 'test' into us_2408262_apex_ppap")
+    repo.switch("main")
+    findings = detect_in_range(GitRepo(repo.path), "main", "us_2408262_apex_ppap", head_branch="us_2408262_apex_ppap")
+    assert {"TEST_MERGE_DETECTED", "TEST_ONLY_COMMITS"} <= {f.code for f in findings}
+
+
+def test_stage_release_cut_from_stage_and_updated_from_stage_is_approved(scenario, write_data):
+    """RS cut from stage, stage merged in again after another Stage release: stage is the base, not foreign."""
+    repo, s = scenario
+    repo.switch("feature_us_2401345", "main")
+    s["F1"] = repo.commit("invoice.py", "invoice = True\n", "INVOICE: add invoice export")
+    repo.switch("RS20112026", "stage")                       # cut from stage
+    repo.switch("RS19112026_hotfix", "stage")                # meanwhile another Stage release reaches stage
+    repo.merge(s["C1"], "Stage release: re-deploy CUSTOMER")
+    repo.switch("stage")
+    repo.merge("RS19112026_hotfix", "Merge branch 'RS19112026_hotfix' into stage")
+    repo.switch("RS20112026")
+    repo.merge("stage", "Merge branch 'stage' into RS20112026")     # allowed: brings the RS up to date
+    repo.merge(s["F1"], "Merge remote-tracking branch 'origin/feature_us_2401345' into RS20112026")
+    repo.switch("main")
+    registry = _pending_registry(s)
+    registry["entries"].append(entry("UAT-0010", "INVOICE", "1.0.0", "feature_us_2401345", s["F1"], "PENDING",
+                                     "2026-11-19T10:00:00Z"))
+    manifest = make_manifest(release_id="RS20112026", release_branch="RS20112026", target_environment="stage",
+                             approved=[{"id": "INVOICE", "version": "1.0.0"}], rejected=[])
+    assert manifest["base_branch"] == "stage" and "stage" not in manifest["integration_branches"]
+    mpath, rpath = write_data(manifest, registry)
+    report = validate(repo, mpath, rpath, "RS20112026", base_ref="stage", expected_target="stage",
+                      expected_release_branch="RS20112026")
+    assert report["status"] == "APPROVED", report["errors"]
+    assert check_branch_pair("RS20112026", "stage") == []
+    assert detect_in_range(GitRepo(repo.path), "stage", "RS20112026", head_branch="RS20112026") == []
+
+    # The same Stage release with test merged in is blocked.
+    repo.switch("RS20112026")
+    repo.merge("test", "Merge branch 'test' into RS20112026")
+    repo.switch("main")
+    report = validate(repo, mpath, rpath, "RS20112026", base_ref="stage", expected_target="stage")
+    assert report["status"] == "BLOCKED"
+    assert "TEST_ARTIFACTS_INCLUDED" in codes(report["errors"])
+
+
+def test_release_manifest_base_and_name_follow_the_confirmed_flow():
+    wrong_base = make_manifest(release_id=STAGE_RELEASE_ID, release_branch=STAGE_RELEASE_ID,
+                               target_environment="stage", base_branch="main", integration_branches=["test"])
+    assert any(e.startswith("BASE:") for e in validate_manifest_data(wrong_base)[0].errors)
+    bad_date = make_manifest(release_id="RP32122026", release_branch="RP32122026")
+    assert any("real date" in e for e in validate_manifest_data(bad_date)[0].errors)
+    suffixed = make_manifest(release_id="RP14122026_HOTFIX", release_branch="RP14122026_HOTFIX")
+    assert validate_manifest_data(suffixed)[0].valid, validate_manifest_data(suffixed)[0].errors
 
 
 def test_manifest_naming_follows_rs_rp_branches():
@@ -159,13 +246,13 @@ def test_production_requires_the_approved_commit_to_have_been_on_stage(scenario,
     repo.switch("feature/search", "main")
     s1 = repo.commit("search.py", "v1\n", "SEARCH: search")
     repo.switch("main")
-    assemble(repo, f"{RELEASE_ID}-SEARCH", [s["P2"], s["C1"], s1])
+    assemble(repo, f"{RELEASE_ID}_SEARCH", [s["P2"], s["C1"], s1])
     approved = [{"id": "PAYMENT", "version": "2.3.0"}, {"id": "CUSTOMER", "version": "1.8.0"},
                 {"id": "SEARCH", "version": "1.0.0"}]
     registry = make_registry(s, extra=[entry("UAT-0009", "SEARCH", "1.0.0", "feature/search", s1, "PASSED",
                                              "2026-11-24T10:00:00Z", approver="uat.lead.c")])
     mpath, rpath = write_data(make_manifest(approved=approved), registry)
-    report = validate(repo, mpath, rpath, f"{RELEASE_ID}-SEARCH")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}_SEARCH")
     assert report["status"] == "BLOCKED"
     assert "UNTESTED_APPROVAL" in codes(report["errors"])
 
@@ -173,14 +260,14 @@ def test_production_requires_the_approved_commit_to_have_been_on_stage(scenario,
 def test_production_assembled_from_the_stage_release_branch_is_blocked(scenario, write_data):
     """Tempting shortcut: merge the whole RS branch into RP. It carries REPORTING, which failed UAT."""
     repo, s = scenario
-    repo.switch(f"{RELEASE_ID}-FROMRS", "main")
-    repo.merge(STAGE_RELEASE_ID, f"Merge branch '{STAGE_RELEASE_ID}' into {RELEASE_ID}-FROMRS")
+    repo.switch(f"{RELEASE_ID}_FROMRS", "main")
+    repo.merge(STAGE_RELEASE_ID, f"Merge branch '{STAGE_RELEASE_ID}' into {RELEASE_ID}_FROMRS")
     repo.switch("main")
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    report = validate(repo, mpath, rpath, f"{RELEASE_ID}-FROMRS")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}_FROMRS")
     assert report["status"] == "BLOCKED"
     assert {"REJECTED_CONTENT_INCLUDED", "TEST_ARTIFACTS_INCLUDED"} <= codes(report["errors"])
-    assert check_branch_pair(f"{RELEASE_ID}-FROMRS", STAGE_RELEASE_ID) != []
+    assert check_branch_pair(f"{RELEASE_ID}_FROMRS", STAGE_RELEASE_ID) != []
 
 
 def test_release_creator_identity_and_target_are_enforced(scenario, write_data):
@@ -280,13 +367,13 @@ def test_attack_a_squash_of_test_with_edited_message_is_blocked(attack_repo, wri
 def test_attack_b_evil_assembly_merge_is_blocked_by_default(attack_repo, write_data):
     r, s = attack_repo
     mpath, rpath = _attack_release(r, s, s["P1"], write_data)
-    r.switch(f"{RELEASE_ID}-EVIL", "main")
+    r.switch(f"{RELEASE_ID}_EVIL", "main")
     r.merge(s["P1"], "Release: PAYMENT")
     r.git("merge", "--no-ff", "--no-commit", s["C1"])
     (r.path / "backdoor.py").write_text("evil\n")
     r.git("add", "backdoor.py"); r.git("commit", "-q", "-m", "Release: CUSTOMER")
     r.switch("main")
-    report = validate(r, mpath, rpath, f"{RELEASE_ID}-EVIL")
+    report = validate(r, mpath, rpath, f"{RELEASE_ID}_EVIL")
     assert report["status"] == "BLOCKED" and "MANUAL_MERGE_RESOLUTION" in codes(report["errors"])
 
 
@@ -361,5 +448,5 @@ def test_shipped_sample_manifest_uses_the_client_process():
     manifest = yaml.safe_load((root / "release-data" / "release-manifest.yaml").read_text())
     assert manifest["release_branch"] == manifest["release_id"] and manifest["release_id"].startswith("RP")
     assert manifest["strict_merges"] is True
-    assert {"test", "stage"} <= set(manifest["integration_branches"]) and "RS*" in manifest["integration_branch_patterns"]
+    assert {"test", "stage"} <= set(manifest["integration_branches"]) and "RS[0-9]*" in manifest["integration_branch_patterns"]
     assert json.loads((root / "release-data" / "uat-approvers.json").read_text())["approvers"]

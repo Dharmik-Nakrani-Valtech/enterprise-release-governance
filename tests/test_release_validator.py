@@ -46,7 +46,7 @@ def test_scenario_a_contaminated_release_is_blocked(scenario, write_data):
     """PAYMENT passed, REPORTING failed, test was merged into feature/payment."""
     repo, s = scenario
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    report = validate(repo, mpath, rpath, f"{RELEASE_ID}-BAD")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}_BAD")
     assert report["status"] == "BLOCKED"
     found = codes(report["errors"])
     assert {"REJECTED_CONTENT_INCLUDED", "TEST_ARTIFACTS_INCLUDED", "UNATTRIBUTED_COMMITS"} <= found
@@ -131,18 +131,18 @@ def test_registry_failed_feature_is_auto_rejected(scenario, write_data):
     """Even if the release manager forgets to list REPORTING as rejected it stays forbidden."""
     repo, s = scenario
     mpath, rpath = write_data(make_manifest(rejected=[]), make_registry(s))
-    report = validate(repo, mpath, rpath, f"{RELEASE_ID}-BAD")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}_BAD")
     assert "REJECTED_CONTENT_INCLUDED" in codes(report["errors"])
     assert any(w.startswith("AUTO_REJECTED") for w in report["warnings"])
 
 
 def test_missing_approved_feature_blocks(scenario, write_data):
     repo, s = scenario
-    repo.switch("RP01122026-PARTIAL", "main")
+    repo.switch("RP01122026_PARTIAL", "main")
     repo.merge(s["P2"], "Release: merge PAYMENT only")
     repo.switch("main")
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    report = validate(repo, mpath, rpath, "RP01122026-PARTIAL")
+    report = validate(repo, mpath, rpath, "RP01122026_PARTIAL")
     assert "MISSING_APPROVED_FEATURE" in codes(report["errors"])
 
 
@@ -187,13 +187,13 @@ def test_cherry_picked_rejected_change_is_detected(scenario, write_data):
     repo.switch("feature/payment-sneaky", s["P2"])
     repo.git("cherry-pick", s["R1"])
     sneaky = repo.head()
-    repo.switch("RP01122026-SNEAKY", "main")
+    repo.switch("RP01122026_SNEAKY", "main")
     repo.merge(sneaky, "Release: merge PAYMENT")
     repo.merge(s["C1"], "Release: merge CUSTOMER")
     repo.switch("main")
     registry = make_registry(s, payment_sha=sneaky)
     mpath, rpath = write_data(make_manifest(), registry)
-    report = validate(repo, mpath, rpath, "RP01122026-SNEAKY")
+    report = validate(repo, mpath, rpath, "RP01122026_SNEAKY")
     assert "CHERRY_PICKED_FORBIDDEN_CHANGE" in codes(report["errors"])
 
 
@@ -217,7 +217,7 @@ def test_scenario_b_fresh_clone_without_local_metadata(scenario, write_data, tmp
     good = run_release_validation(mpath, rpath, verify_git=True, repo_path=clone,
                                   release_ref=f"origin/{RELEASE_ID}")
     bad = run_release_validation(mpath, rpath, verify_git=True, repo_path=clone,
-                                 release_ref=f"origin/{RELEASE_ID}-BAD")
+                                 release_ref=f"origin/{RELEASE_ID}_BAD")
     assert good["status"] == "APPROVED", good["errors"]
     assert good["verification"]["base_ref"] == "refs/remotes/origin/main"
     assert bad["status"] == "BLOCKED"
@@ -249,14 +249,14 @@ def test_scenario_c_revert_cleanup_is_still_blocked_then_recovered(scenario, wri
               "commit_sha": reverted, "status": "PASSED", "timestamp": "2026-11-26T10:00:00Z",
               "approver": {"id": "uat.lead.a", "name": "UAT Lead", "role": "UAT Lead"},
               "evidence": [{"type": "sign-off", "uri": "https://evidence.example.com/UAT-0004"}]}]
-    repo.switch("RP01122026-CLEANUP", "main")
+    repo.switch("RP01122026_CLEANUP", "main")
     repo.merge(reverted, "Release: merge PAYMENT 2.4.0")
     repo.merge(s["C1"], "Release: merge CUSTOMER")
     repo.switch("main")
     approved = [{"id": "PAYMENT", "version": "2.4.0"}, {"id": "CUSTOMER", "version": "1.8.0"}]
     mpath, rpath = write_data(make_manifest(approved=approved), make_registry(s, extra=extra))
     audit = AuditLogger(tmp_path / "audit" / "scenario-c.jsonl", required=True)
-    blocked = validate(repo, mpath, rpath, "RP01122026-CLEANUP", audit=audit)
+    blocked = validate(repo, mpath, rpath, "RP01122026_CLEANUP", audit=audit)
     assert blocked["status"] == "BLOCKED"
     assert {"CONTAMINATED_APPROVAL", "TEST_MERGE_IN_APPROVED"} <= codes(blocked["errors"])
     assert any(e["action"] == "RELEASE_BLOCKED" for e in audit.events)
@@ -270,7 +270,7 @@ def test_scenario_c_revert_cleanup_is_still_blocked_then_recovered(scenario, wri
     repo.merge(clean, "Stage release: merge PAYMENT 2.4.1")
     repo.switch("stage")
     repo.merge("RS26112026", "Merge branch 'RS26112026' into stage")
-    repo.switch("RP01122026-RECOVERED", "main")
+    repo.switch("RP01122026_RECOVERED", "main")
     repo.merge(clean, "Release: merge PAYMENT 2.4.1")
     repo.merge(s["C1"], "Release: merge CUSTOMER")
     repo.switch("main")
@@ -279,7 +279,7 @@ def test_scenario_c_revert_cleanup_is_still_blocked_then_recovered(scenario, wri
                   "evidence": [{"type": "sign-off", "uri": "https://evidence.example.com/UAT-0005"}]})
     approved = [{"id": "PAYMENT", "version": "2.4.1"}, {"id": "CUSTOMER", "version": "1.8.0"}]
     mpath, rpath = write_data(make_manifest(approved=approved), make_registry(s, extra=extra))
-    recovered = validate(repo, mpath, rpath, "RP01122026-RECOVERED", audit=audit)
+    recovered = validate(repo, mpath, rpath, "RP01122026_RECOVERED", audit=audit)
     assert recovered["status"] == "APPROVED", recovered["errors"]
     assert not verify_chain([json.loads(l) for l in (tmp_path / "audit" / "scenario-c.jsonl").read_text().splitlines()])
 
@@ -296,7 +296,7 @@ def test_scenario_d_hooks_removed_ci_still_blocks(scenario, write_data, tmp_path
     out = tmp_path / "gate.json"
     proc = subprocess.run([sys.executable, str(SCRIPTS / "validate_release.py"), "--manifest", str(mpath),
                            "--registry", str(rpath), "--verify-git", "--repo", str(repo.path),
-                           "--base-ref", "main", "--release-ref", f"{RELEASE_ID}-BAD",
+                           "--base-ref", "main", "--release-ref", f"{RELEASE_ID}_BAD",
                            "--audit-file", str(tmp_path / "gate.jsonl"), "--audit-required",
                            "--output", str(out)], capture_output=True, text=True)
     assert proc.returncode == 1, proc.stdout + proc.stderr
@@ -314,7 +314,7 @@ def test_audit_report_and_tamper_detection(scenario, write_data, tmp_path):
     repo, s = scenario
     log = tmp_path / "audit" / "run.jsonl"
     mpath, rpath = write_data(make_manifest(), make_registry(s))
-    validate(repo, mpath, rpath, f"{RELEASE_ID}-BAD", audit=AuditLogger(log, required=True))
+    validate(repo, mpath, rpath, f"{RELEASE_ID}_BAD", audit=AuditLogger(log, required=True))
     report = build_report([log], RELEASE_ID)
     assert report["summary"]["integrity_ok"] and report["summary"]["final_decision"] == "BLOCKED"
     event = report["events"][0]

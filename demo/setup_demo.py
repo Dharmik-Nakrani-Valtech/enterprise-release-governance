@@ -14,8 +14,8 @@ Creates, under --path (default: ../governance-demo):
     audit/      empty folder for the demo's audit trail
     tools/      presenter helpers: explain_report.py, tamper_audit.py
 
-Git history in app/ follows the client process (main -> feature/* -> test for QA; main + selected
-features -> RSDDMMYYYY -> stage for UAT; main + UAT-approved features -> RPDDMMYYYY -> main):
+Git history in app/ follows the client process (main -> feature -> test for QA; stage + selected
+features -> RSDDMMYYYY -> stage for UAT (RS cut from stage); main + UAT-approved features -> RPDDMMYYYY -> main):
 
     main:               c0
     feature/payment:    c0 - P1 - P2 (UAT PASSED @P2) - M_bad (test merged in!) - P3
@@ -24,14 +24,14 @@ features -> RSDDMMYYYY -> stage for UAT; main + UAT-approved features -> RPDDMMY
     feature/inventory:  c0 - I1      (team B, on Stage, UAT PENDING)
     feature/search:     c0 - S1      (team C, never deployed, no UAT yet)
     test:               c0 - Mp - Mc - Mr - Mi - T1 (temporary debug code)
-    RS19112026:      main + P2 + C1 + R2 + stage manifest      Stage release 1 (UAT of 3 features)
-    RS23112026:      main + I1 (manifest in data/, see note)   Stage release 2 (team B)
+    RS19112026:      stage + P2 + C1 + R2 + stage manifest     Stage release 1 (UAT of 3 features)
+    RS23112026:      stage (after RS1) + I1 (manifest in data/) Stage release 2 (team B)
     stage:              main + RS19112026 + RS23112026
     feature/payment-reverted:  feature/payment + revert of M_bad      (Scenario C)
     RP01122026              main + approved P2 + approved C1        (correct)
-    RP01122026-BAD          main + feature/payment HEAD + C1        (contaminated)
-    RP01122026-C            main + payment-reverted tip + C1        (Scenario C)
-    RP01122026-PENDING      main + P2 + C1 + I1 (pending UAT)       (must be blocked)
+    RP01122026_BAD          main + feature/payment HEAD + C1        (contaminated)
+    RP01122026_C            main + payment-reverted tip + C1        (Scenario C)
+    RP01122026_PENDING      main + P2 + C1 + I1 (pending UAT)       (must be blocked)
     production-sim             main + RP01122026                    (simulated production merge)
 
 The script never deletes anything: it refuses to run if --path already exists.
@@ -53,8 +53,8 @@ import yaml
 RELEASE_ID = "RP01122026"
 STAGE_ID = "RS19112026"
 STAGE_ID_2 = "RS23112026"
-SHARED = {"integration_branches": ["test", "stage"], "integration_branch_patterns": ["RS*"],
-          "uat_branches": ["stage", "RS*"], "strict_merges": True}
+SHARED = {"integration_branches": ["test", "stage"], "integration_branch_patterns": ["RS[0-9]*"],
+          "uat_branches": ["stage", "RS[0-9]*"], "strict_merges": True}
 GOV_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -190,21 +190,21 @@ def build_repo(app: Path, data: Path) -> dict[str, str]:
     # UAT decisions are known now; write the release data bound to these commit IDs.
     write_data(data, s)
 
-    # Stage releases: RS branch from main + the features selected for UAT, merged into stage.
+    # Stage releases: RS branch cut from stage + the features selected for UAT, merged into stage.
     # Each ends with a governance-only commit of release-data/ so the workflows find the stage manifest.
-    r.switch(STAGE_ID, "main")
+    r.switch("stage", "main")
+    r.switch(STAGE_ID, "stage")
     r.merge(s["P2"], "Stage release: merge PAYMENT 2.3.0")
     r.merge(s["C1"], "Stage release: merge CUSTOMER 1.8.0")
     r.merge(s["R2"], "Stage release: merge REPORTING 1.1.0")
     s["rs1"] = add_release_data(r, data, "manifest-stage.yaml", "uat-registry-stage.json")
-    # KNOWN PROCESS ISSUE: a second RS branch that also commits release-data/ conflicts with the first one
-    # on stage (one manifest file per repository). Resolving it would need stage -> RS, which is forbidden.
-    # Here RS23112026 carries code only; validate it with --manifest ../data/manifest-stage-2.yaml.
-    # Design options: docs/governance-enhancements.md, "Release records on shared branches".
-    r.switch(STAGE_ID_2, "main")
-    s["rs2"] = r.merge(s["I1"], "Stage release: merge INVENTORY 0.9.0")
-    r.switch("stage", "main")
+    r.switch("stage")
     r.merge(STAGE_ID, f"Merge pull request #110 from {STAGE_ID}")
+    # The second Stage release is cut from stage after the first one was merged, so the two never conflict.
+    # RS23112026 carries code only here; validate it with --manifest ../data/manifest-stage-2.yaml.
+    r.switch(STAGE_ID_2, "stage")
+    s["rs2"] = r.merge(s["I1"], "Stage release: merge INVENTORY 0.9.0")
+    r.switch("stage")
     s["stage"] = r.merge(STAGE_ID_2, f"Merge pull request #111 from {STAGE_ID_2}")
 
     # Production releases. Each ends with a governance-only commit of release-data/.
@@ -213,23 +213,23 @@ def build_repo(app: Path, data: Path) -> dict[str, str]:
     r.merge(s["C1"], "Release: merge CUSTOMER 1.8.0")
     s["release_good"] = add_release_data(r, data, "release-manifest.yaml", "uat-registry.json")
 
-    r.switch(f"{RELEASE_ID}-BAD", "main")
+    r.switch(f"{RELEASE_ID}_BAD", "main")
     r.merge("feature/payment", "Release: merge feature/payment HEAD")
     r.merge(s["C1"], "Release: merge CUSTOMER 1.8.0")
     s["release_bad"] = add_release_data(r, data, "release-manifest.yaml", "uat-registry.json",
-                                        release_branch=f"{RELEASE_ID}-BAD")
+                                        release_branch=f"{RELEASE_ID}_BAD")
 
-    r.switch(f"{RELEASE_ID}-C", "main")
+    r.switch(f"{RELEASE_ID}_C", "main")
     r.merge(s["reverted"], "Release: merge PAYMENT 2.4.0 (reverted branch)")
     r.merge(s["C1"], "Release: merge CUSTOMER 1.8.0")
     s["release_c"] = add_release_data(r, data, "manifest-scenario-c.yaml", "uat-registry-scenario-c.json")
 
-    r.switch(f"{RELEASE_ID}-PENDING", "main")
+    r.switch(f"{RELEASE_ID}_PENDING", "main")
     r.merge(s["P2"], "Release: merge PAYMENT 2.3.0")
     r.merge(s["C1"], "Release: merge CUSTOMER 1.8.0")
     r.merge(s["I1"], "Release: merge INVENTORY (UAT still pending)")
     s["release_pending"] = add_release_data(r, data, "release-manifest.yaml", "uat-registry.json",
-                                            release_branch=f"{RELEASE_ID}-PENDING")
+                                            release_branch=f"{RELEASE_ID}_PENDING")
 
     r.switch("production-sim", "main")
     s["production"] = r.merge(RELEASE_ID, f"Merge pull request #120 from {RELEASE_ID}")
@@ -286,7 +286,8 @@ def manifest(approved: list[dict], rejected: list[dict], release_branch: str = R
 def stage_manifest(release_id: str, selected: list[dict], created_at: str) -> dict:
     """Stage release: features SELECTED for UAT (their UAT is still PENDING), deployed to Stage."""
     return {"schema_version": "1.0", "release_id": release_id, "title": f"Stage release {release_id}",
-            "target_environment": "stage", "base_branch": "main", "release_branch": release_id, **SHARED,
+            "target_environment": "stage", "base_branch": "stage", "release_branch": release_id,
+            **SHARED, "integration_branches": ["test"],
             "created_by": "release.manager", "created_at": created_at,
             "approved_features": selected, "rejected_features": []}
 
@@ -381,7 +382,7 @@ def write_data(data: Path, s: dict[str, str]) -> None:
     dump_yaml("manifest-scenario-c.yaml", manifest(
         [{"id": "PAYMENT", "version": "2.4.0", "branch": "feature/payment-reverted", "commit_sha": s["reverted"],
           "pull_requests": [105]}, CUSTOMER],
-        [REPORTING_REJ], release_branch=f"{RELEASE_ID}-C"))
+        [REPORTING_REJ], release_branch=f"{RELEASE_ID}_C"))
 
 
 def main() -> int:

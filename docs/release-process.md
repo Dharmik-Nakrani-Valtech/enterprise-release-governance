@@ -8,18 +8,18 @@ Developer · UAT Lead · Release Manager · Production Approver (see [architectu
 ```
 main ──> feature/*                         development
 feature/* ──> test                         QA on the shared Test environment (all teams)
-main + selected features ──> RSDDMMYYYY ──> stage      Stage release - UAT runs on Stage
+stage + selected features ──> RSDDMMYYYY ──> stage     Stage release (cut from stage) - UAT runs on Stage
 main + UAT-approved features ──> RPDDMMYYYY ──> main   Production release
 ```
 
 Branch names are exact and top-level: `RS19112026`, `RP01122026`, with an optional upper-case suffix for
-a second release on the same day or a hotfix (`RP01122026-HF1`). `release_id` in the manifest equals the
-branch name. `test`, `stage` and every `RS*` branch are **shared**: they contain other teams' work and are never
-merged into a feature, an `RS*` or an `RP*` branch.
+a second release on the same day or a hotfix (`RP01122026_HF1`). `release_id` in the manifest equals the
+branch name. `test`, `stage` and every `RS[0-9]*` branch are **shared**: they contain other teams' work and are never
+merged into a feature, an `RS[0-9]*` or an `RP[0-9]*` branch.
 
 ## 1. Feature development
 1. Branch from `main`: `git switch -c feature/payment origin/main`.
-2. Keep current with `main` only: `git merge origin/main` (never `test`, `stage`, an `RS*`/`RP*` branch or
+2. Keep current with `main` only: `git merge origin/main` (never `test`, `stage`, an `RS[0-9]*`/`RP[0-9]*` branch or
    another feature).
 3. Open PR `feature/payment -> test`. `PR Validation` must pass. Merge with **merge commit** (a squash-merge
    into `test` is tolerated - reported as `SQUASH_DEPLOYMENT` - but loses the link from Test to the feature).
@@ -89,7 +89,7 @@ Finding the Stage-tested SHA: `git log -1 --format=%H <RS merge commit>^2`.
 
 ## 4. Production release (Release Manager)
 1. Select only features reported `READY` by `check_feature_records.py`. A `PASSED` commit that never reached
-   `stage` or an `RS*` branch is blocked as `UNTESTED_APPROVAL`; a newer commit than the one tested is
+   `stage` or an `RS[0-9]*` branch is blocked as `UNTESTED_APPROVAL`; a newer commit than the one tested is
    `APPROVED_NOT_DEPLOYED_AS_IS` (warning: decide whether to re-run UAT).
 2. Assemble the RP branch from `main` with one `--no-ff` merge per **approved** commit. Never merge the RS
    branch or `stage` into the RP branch: they also carry the features that failed or are still pending.
@@ -126,12 +126,12 @@ because `strict_merges` is on by default. Resolve conflicts *in the feature bran
 feature, redeploy to Test/Stage, re-run UAT) so the release merges stay mechanical.
 
 ## 5. After release
-- Delete merged `RS*`/`RP*` branches only after the audit artifact is archived (once an RS branch is merged,
+- Delete merged `RS[0-9]*`/`RP[0-9]*` branches only after the audit artifact is archived (once an RS branch is merged,
   `stage` keeps its history, which is what the gate uses as "tested on Stage").
 - Rejected features stay out until a new `PASSED` entry for a new version exists.
 
 ## Hotfix
 Hotfixes follow the same path at higher speed: `hotfix/<id>` from `main` → PR to `test` →
-`RSDDMMYYYY-HF1` → `stage` → expedited UAT entry → `RPDDMMYYYY-HF1` → `main`.
+`RSDDMMYYYY_HF1` → `stage` → expedited UAT entry → `RPDDMMYYYY_HF1` → `main`.
 The Stage step is not optional: the gate blocks a Production approval for a commit that never reached Stage
 (`UNTESTED_APPROVAL`). There is no bypass path to `main`; an emergency follows RB-09.

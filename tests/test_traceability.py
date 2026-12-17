@@ -83,10 +83,10 @@ def test_after_deployment_the_production_merge_on_main_is_traced(scenario, write
 
 def test_governance_commit_is_traced_to_the_release(scenario, write_data, tmp_path):
     repo, s = scenario
-    repo.switch(f"{RELEASE_ID}-GOV", RELEASE_ID)
+    repo.switch(f"{RELEASE_ID}_GOV", RELEASE_ID)
     gov = repo.commit("release-data/release-manifest.yaml", "x: 1\n", "release: record manifest")
     repo.switch("main")
-    report = trace(repo, write_data(make_manifest(), make_registry(s)), f"{RELEASE_ID}-GOV", tmp_path)
+    report = trace(repo, write_data(make_manifest(), make_registry(s)), f"{RELEASE_ID}_GOV", tmp_path)
     assert report["valid"] and by_commit(report)[gov]["class"] == "GOVERNANCE"
 
 
@@ -95,17 +95,17 @@ def test_governance_commit_is_traced_to_the_release(scenario, write_data, tmp_pa
 # --------------------------------------------------------------------------- #
 def test_direct_commit_without_feature_is_untraceable(scenario, write_data, tmp_path):
     repo, s = scenario
-    repo.switch(f"{RELEASE_ID}-HACK", RELEASE_ID)
+    repo.switch(f"{RELEASE_ID}_HACK", RELEASE_ID)
     hack = repo.commit("hotpatch.py", "x\n", "quick fix")
     repo.switch("main")
-    report = trace(repo, write_data(make_manifest(), make_registry(s)), f"{RELEASE_ID}-HACK", tmp_path)
+    report = trace(repo, write_data(make_manifest(), make_registry(s)), f"{RELEASE_ID}_HACK", tmp_path)
     assert not report["valid"] and "UNTRACEABLE_COMMITS" in codes(report["errors"])
     assert by_commit(report)[hack]["class"] == "UNTRACEABLE" and report["summary"]["untraceable"] == 1
 
 
 def test_contaminated_release_lists_every_foreign_commit_as_untraceable(scenario, write_data, tmp_path):
     repo, s = scenario
-    report = trace(repo, write_data(make_manifest(), make_registry(s)), f"{RELEASE_ID}-BAD", tmp_path)
+    report = trace(repo, write_data(make_manifest(), make_registry(s)), f"{RELEASE_ID}_BAD", tmp_path)
     rows = by_commit(report)
     assert not report["valid"]
     for key in ("R1", "R2", "T1", "P3"):                                 # failed UAT, temp code, post-approval
@@ -163,17 +163,17 @@ def test_reports_are_written_as_json_markdown_and_csv(scenario, write_data, tmp_
 
 def test_reports_neutralise_formula_and_table_injection_in_commit_subjects(scenario, write_data, tmp_path):
     repo, s = scenario
-    repo.switch(f"{RELEASE_ID}-EVIL", RELEASE_ID)
+    repo.switch(f"{RELEASE_ID}_EVIL", RELEASE_ID)
     repo.commit("release-data/release-manifest.yaml", "x: 1\n", '=HYPERLINK("http://x") | col')
     repo.switch("main")
-    report = trace(repo, write_data(make_manifest(), make_registry(s)), f"{RELEASE_ID}-EVIL", tmp_path)
+    report = trace(repo, write_data(make_manifest(), make_registry(s)), f"{RELEASE_ID}_EVIL", tmp_path)
     assert "'=HYPERLINK" in render_csv(report)
     assert "\\| col" in render_markdown(report)
 
 
 def test_release_manager_traces_a_single_production_commit(scenario, write_data, tmp_path):
     repo, s = scenario
-    repo.switch(f"{RELEASE_ID}-HACK", RELEASE_ID)
+    repo.switch(f"{RELEASE_ID}_HACK", RELEASE_ID)
     hack = repo.commit("hotpatch.py", "x\n", "quick fix")
     repo.switch("main")
     mpath, rpath = write_data(make_manifest(), make_registry(s))
@@ -189,5 +189,5 @@ def test_release_manager_traces_a_single_production_commit(scenario, write_data,
     assert ok.returncode == 0, ok.stderr
     row = json.loads(ok.stdout)
     assert row["features"][0]["id"] == "PAYMENT" and row["features"][0]["approver"] == "uat.lead.a"
-    bad = lookup(f"{RELEASE_ID}-HACK", hack)
+    bad = lookup(f"{RELEASE_ID}_HACK", hack)
     assert bad.returncode == 1 and json.loads(bad.stdout)["class"] == "UNTRACEABLE"

@@ -80,11 +80,11 @@ def multi_team(scenario):
     repo.merge("RS23112026", "Merge branch 'RS23112026' into stage")
     repo.switch("feature/search", "main")
     s["S1"] = repo.commit("search.py", "v1\n", "SEARCH: full-text search")
-    repo.switch(f"{RELEASE_ID}-PENDING", "main")
+    repo.switch(f"{RELEASE_ID}_PENDING", "main")
     repo.merge(s["P2"], "Release: merge PAYMENT 2.3.0")
     repo.merge(s["C1"], "Release: merge CUSTOMER 1.8.0")
     repo.merge(s["I1"], "Release: merge INVENTORY (UAT still pending)")
-    repo.switch(f"{RELEASE_ID}-UNSELECTED", "main")
+    repo.switch(f"{RELEASE_ID}_UNSELECTED", "main")
     repo.merge(s["P2"], "Release: merge PAYMENT 2.3.0")
     repo.merge(s["C1"], "Release: merge CUSTOMER 1.8.0")
     repo.merge(s["S1"], "Release: merge SEARCH (approved, not selected)")
@@ -131,7 +131,7 @@ def test_multi_team_release_contains_exactly_the_approved_features(multi_team, w
 def test_pending_uat_feature_in_release_is_blocked(multi_team, write_data):
     repo, s = multi_team
     mpath, rpath = write_data(make_manifest(), multi_registry(s))
-    report = validate(repo, mpath, rpath, f"{RELEASE_ID}-PENDING")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}_PENDING")
     assert report["status"] == "BLOCKED"
     assert "REJECTED_CONTENT_INCLUDED" in codes(report["errors"])
     leaked = report["verification"]["findings"]["rejected_included"]
@@ -142,7 +142,7 @@ def test_pending_feature_approved_in_manifest_is_blocked(multi_team, write_data)
     repo, s = multi_team
     approved = [{"id": "PAYMENT", "version": "2.3.0"}, {"id": "INVENTORY", "version": "0.9.0"}]
     mpath, rpath = write_data(make_manifest(approved=approved), multi_registry(s))
-    report = validate(repo, mpath, rpath, f"{RELEASE_ID}-PENDING")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}_PENDING")
     assert report["status"] == "BLOCKED"
     assert "MISSING_UAT" in codes(report["errors"])
 
@@ -150,7 +150,7 @@ def test_pending_feature_approved_in_manifest_is_blocked(multi_team, write_data)
 def test_approved_but_unselected_feature_cannot_ride_along(multi_team, write_data):
     repo, s = multi_team
     mpath, rpath = write_data(make_manifest(), multi_registry(s))
-    report = validate(repo, mpath, rpath, f"{RELEASE_ID}-UNSELECTED")
+    report = validate(repo, mpath, rpath, f"{RELEASE_ID}_UNSELECTED")
     assert report["status"] == "BLOCKED"
     assert "UNATTRIBUTED_COMMITS" in codes(report["errors"])
     unknown = {c["sha"] for c in report["verification"]["findings"]["unattributed_commits"]}
@@ -305,7 +305,7 @@ def test_repeated_runs_give_identical_verdicts_and_a_valid_audit_chain(scenario,
     log = tmp_path / "audit" / "gate.jsonl"
     verdicts = []
     for _ in range(3):
-        for ref in (f"{RELEASE_ID}", f"{RELEASE_ID}-BAD"):
+        for ref in (f"{RELEASE_ID}", f"{RELEASE_ID}_BAD"):
             r = validate(repo, mpath, rpath, ref, audit=AuditLogger(log, required=True))
             verdicts.append((ref, r["status"], r["verification"]["proof"]["release_digest"],
                              r["verification"]["proof"]["expected_digest"], tuple(sorted(r["errors"]))))

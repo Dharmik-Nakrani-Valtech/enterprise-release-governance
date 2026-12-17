@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# release-governance-hook-version: 3
+# release-governance-hook-version: 4
 # -----------------------------------------------------------------------------
 # Hook audit records (DEVELOPER SAFETY CONTROL - never production evidence)
 #
@@ -8,7 +8,7 @@
 #
 #   {"timestamp":"2026-12-07T10:00:00Z","hook":"pre-push","result":"BLOCKED",
 #    "user":"Jane Developer","git_branch":"feature/payment",
-#    "hook_version":"3","mode":"python","exit_code":1,"details":"feature/payment"}
+#    "hook_version":"4","mode":"python","exit_code":1,"details":"feature/payment"}
 #
 # result: PASSED | BLOCKED | WARNING | SKIPPED | ERROR
 #
@@ -18,7 +18,7 @@
 # The log is local and editable by the developer; CI never reads it.
 # -----------------------------------------------------------------------------
 
-RG_HOOK_VERSION="3"
+RG_HOOK_VERSION="4"
 
 _rg_json_escape() {
   local s=$1

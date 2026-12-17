@@ -1,6 +1,6 @@
 """Shared fixtures: builds real git repositories reproducing the governance scenarios.
 
-Topology created by `scenario` (client process: QA on test, UAT on Stage via RS*):
+Topology created by `scenario` (client process: QA on test, UAT on Stage via RS[0-9]*):
 
     main:              c0
     feature/payment:   c0 - P1 - P2 (UAT PASSED @P2) - M_bad(test merged in!) - P3
@@ -10,7 +10,7 @@ Topology created by `scenario` (client process: QA on test, UAT on Stage via RS*
     RS19112026:     c0 - merge P2 - merge C1 - merge R2       Stage release (selected features)
     stage:             c0 - merge RS19112026                    UAT happens here
     RP01122026      : c0 - merge P2 - merge C1            (correct Production release)
-    RP01122026-BAD  : c0 - merge payment HEAD - merge C1  (contaminated)
+    RP01122026_BAD  : c0 - merge payment HEAD - merge C1  (contaminated)
 """
 from __future__ import annotations
 
@@ -104,12 +104,13 @@ def scenario(tmp_path):
     s["Mr"] = repo.merge("feature/reporting", "Merge branch 'feature/reporting' into test")
     s["T1"] = repo.commit("debug.cfg", "TEMP_DEBUG=true\n", "temp: enable debug logging for UAT")
 
-    # Stage release: selected feature commits -> RS branch -> stage, where UAT runs.
-    repo.switch(STAGE_RELEASE_ID, "main")
+    # Stage release: RS branch cut from stage + selected feature commits -> stage, where UAT runs.
+    repo.switch("stage", "main")
+    repo.switch(STAGE_RELEASE_ID, "stage")
     s["RSm1"] = repo.merge(s["P2"], "Stage release: merge PAYMENT 2.3.0")
     s["RSm2"] = repo.merge(s["C1"], "Stage release: merge CUSTOMER 1.8.0")
     s["RSm3"] = repo.merge(s["R2"], "Stage release: merge REPORTING 1.1.0")
-    repo.switch("stage", "main")
+    repo.switch("stage")
     s["STm"] = repo.merge(STAGE_RELEASE_ID, f"Merge branch '{STAGE_RELEASE_ID}' into stage")
 
     # The accident: test -> feature/payment
@@ -124,7 +125,7 @@ def scenario(tmp_path):
     s["release_good"] = repo.head()
 
     # Contaminated release assembled from branch heads
-    repo.switch(f"{RELEASE_ID}-BAD", "main")
+    repo.switch(f"{RELEASE_ID}_BAD", "main")
     repo.merge("feature/payment", "Release: merge feature/payment HEAD")
     repo.merge(s["C1"], "Release: merge CUSTOMER 1.8.0")
     s["release_bad"] = repo.head()
@@ -170,6 +171,9 @@ def make_manifest(*, approved=None, rejected=None, release_branch=RELEASE_ID, **
             {"id": "REPORTING", "version": "1.1.0", "branch": "feature/reporting", "reason": "Failed UAT"},
         ],
     }
+    if overrides.get("target_environment") == "stage" and "base_branch" not in overrides:
+        # Stage releases are cut from stage; stage is their base, not a foreign branch.
+        manifest.update(base_branch="stage", integration_branches=["test"])
     manifest.update(overrides)
     return manifest
 

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# release-governance-hook-version: 3
+# release-governance-hook-version: 4
 # -----------------------------------------------------------------------------
 # Release governance post-merge hook (DEVELOPER SAFETY CONTROL - not a governance control)
 #
-# Runs after a local merge/pull. If the current branch is a feature, bugfix,
-# hotfix, RS* or RP* branch and the merge brought in a shared branch (test,
-# stage or an RS* Stage release branch) it prints a loud warning with safe
-# recovery steps.
+# Runs after a local merge/pull. If the current branch is a feature (any branch
+# other than main, test or stage) or a release branch (RS<DDMMYYYY>, RP<DDMMYYYY>)
+# and the merge brought in a shared branch (test, stage or an RS Stage release
+# branch) it prints a loud warning with safe recovery steps. stage is the base of
+# an RS release, so merging stage into an RS branch is allowed.
 #
 # post-merge cannot undo anything and is never authoritative; GitHub Actions
 # (pr-validation / release-validation / production-gate) enforce the policy.
@@ -16,7 +17,7 @@
 # Every run appends one record to .git/release-governance/hook-audit.jsonl.
 # -----------------------------------------------------------------------------
 set -u
-set -f   # no pathname expansion: RS* is a branch pattern, not a file glob
+set -f   # no pathname expansion: RS[0-9]* is a branch pattern, not a file glob
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 for _rg_lib in "$(dirname "$0")/_hook_audit.sh" "$repo_root/.githooks/_hook_audit.sh"; do
@@ -28,11 +29,13 @@ rg_hook_begin post-merge
 
 branch="$(git symbolic-ref --short -q HEAD || true)"
 case "$branch" in
-  feature/*|bugfix/*|hotfix/*|RS*|RP*) ;;
-  *) RG_RESULT=SKIPPED; exit 0 ;;
+  ""|main|test|stage) RG_RESULT=SKIPPED; exit 0 ;;
 esac
 
-integration_branches="${RELEASE_GOVERNANCE_INTEGRATION_BRANCHES:-test stage RS*}"
+integration_branches="${RELEASE_GOVERNANCE_INTEGRATION_BRANCHES:-test stage RS[0-9]*}"
+case "$branch" in
+  RS[0-9]*) integration_branches="$(printf '%s\n' $integration_branches | grep -vx stage | tr '\n' ' ')" ;;
+esac
 detector="$repo_root/scripts/detect_test_merge.py"
 
 python_bin=""

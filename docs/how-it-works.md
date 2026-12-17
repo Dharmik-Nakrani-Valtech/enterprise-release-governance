@@ -16,20 +16,25 @@ Without a check, all of it could reach Production under the approval of one feat
 
 ```mermaid
 flowchart LR
-    M[main] --> F[feature/*]
+    M[main] --> F[feature branch]
     F -->|QA| T[test]
-    F -->|selected features| RS[RSDDMMYYYY]
-    RS -->|UAT| S[stage]
-    F -->|UAT-approved features| RP[RPDDMMYYYY]
+    S[stage] -->|cut from| RS[RSDDMMYYYY]
+    F -->|selected features| RS
+    RS -->|UAT| S
+    M -->|cut from| RP[RPDDMMYYYY]
+    F -->|UAT-approved features| RP
     RP -->|Production| M
 ```
 
 | Step | Branch | What happens |
 |---|---|---|
-| Develop | `main` → `feature/*` | A developer builds a feature |
-| QA | `feature/*` → `test` | The feature is tested together with other teams' work |
-| UAT | `main` + selected features → `RSDDMMYYYY` → `stage` | The business tests on Stage and approves or rejects each feature |
-| Production | `main` + approved features → `RPDDMMYYYY` → `main` | Only approved features are released |
+| Develop | `main` → feature branch | A developer builds a feature. Any branch name works (for example `feature_us_2401345`) |
+| QA | feature → `test` | The feature is tested together with other teams' work |
+| UAT | `stage` + selected features → `RSDDMMYYYY` → `stage` | The release branch is cut from `stage`. The business tests on Stage and approves or rejects each feature |
+| Production | `main` + approved features → `RPDDMMYYYY` → `main` | The release branch is cut from `main`. Only approved features are released |
+
+Release branches are named `RS` or `RP` plus the release date as `DDMMYYYY`, for example `RS16122026` and
+`RP14122026`. An optional suffix is allowed: `RP14122026_HOTFIX`.
 
 ## How a change travels to Production
 
@@ -62,7 +67,7 @@ the approval no longer matches it.
 The release manager lists which features are in the release and which are rejected.
 
 **3. GitHub checks every release automatically.**
-Before an `RP*` branch can merge into `main`, GitHub Actions checks every commit in the release. Each commit
+Before an `RP[0-9]*` branch can merge into `main`, GitHub Actions checks every commit in the release. Each commit
 must belong to a feature version that passed UAT. The release is **blocked** if it contains:
 - a feature that failed or has not passed UAT;
 - commits that came from `test` or `stage`;
@@ -90,9 +95,9 @@ Hooks are only an early warning. Production is protected by the GitHub checks, w
 
 | Role | Responsibility |
 |---|---|
-| Developer | Works on `feature/*`; updates from `main` only, never from `test` |
+| Developer | Works on a feature branch; updates from `main` only, never from `test` or `stage` |
 | UAT lead | Records each pass or fail decision in the UAT registry, with evidence |
-| Release manager | Builds `RS*` and `RP*` branches from approved features; maintains the release manifest |
+| Release manager | Cuts `RSDDMMYYYY` from `stage` and `RPDDMMYYYY` from `main`, merges the selected or approved features; maintains the release manifest |
 | Production reviewer | Approves the deployment to Production |
 | Security | Owns the list of approvers and the governance scripts |
 

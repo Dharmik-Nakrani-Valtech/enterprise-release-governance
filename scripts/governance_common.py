@@ -353,7 +353,7 @@ class GitRepo:
 
         Every clone (developer A, developer B, release manager, fresh CI clone) must reach the same verdict, so a
         local branch that was never pushed - or that differs from the server - must never count as `test`,
-        `stage`, an RS* Stage deployment or a release. Explicit refs (refs/heads/x) and SHAs still work.
+        `stage`, an RS[0-9]* Stage deployment or a release. Explicit refs (refs/heads/x) and SHAs still work.
         A repository without a remote (local sandbox) keeps the local fallback."""
         if self._central_refs is None:
             proc = self._run(["config", "--get", "remote.origin.url"], check=False)
@@ -529,9 +529,64 @@ def is_pattern(name: str) -> bool:
     return any(ch in name for ch in "*?[")
 
 
+# --------------------------------------------------------------------------- #
+# Branch model of the client process
+#   feature (any other name) -> test                 QA
+#   stage + selected features -> RS<DDMMYYYY>[_x] -> stage   Stage release (UAT on Stage)
+#   main + UAT-approved features -> RP<DDMMYYYY>[_x] -> main  Production release
+# --------------------------------------------------------------------------- #
+SHARED_BRANCHES = ("main", "test", "stage")
+STAGE_RELEASE_GLOB = "RS[0-9]*"            # GitHub branch filters, bash `case` and fnmatch all accept this
+PROD_RELEASE_GLOB = "RP[0-9]*"
+RELEASE_GLOBS = (STAGE_RELEASE_GLOB, PROD_RELEASE_GLOB)
+RELEASE_NAME_RE = re.compile(r"^(RS|RP)([0-9]{2})([0-9]{2})([0-9]{4})(?:_[A-Za-z0-9][A-Za-z0-9_-]*)?$")
+RELEASE_NAME_FORMAT = "RS<DDMMYYYY> or RP<DDMMYYYY>, optionally _<suffix> (e.g. RS16122026, RP14122026_HOTFIX)"
+
+MAIN, TEST, STAGE, STAGE_RELEASE, PROD_RELEASE, FEATURE = (
+    "main", "test", "stage", "stage-release", "prod-release", "feature")
+
+
+def branch_kind(name: str) -> str:
+    """Classify a short branch name. Anything that is not shared or a release branch is a feature.
+
+    Release branches are recognised by prefix + digit (RS1..., RP1...), so a malformed release name such as
+    RS1612202 is still treated as a release branch and rejected by `release_name_problem`, while names like
+    RS_2413601 or RP_HOTFIX_26112026 do not look like releases and count as features.
+    """
+    if name in SHARED_BRANCHES:
+        return name
+    if re.match(r"^RS[0-9]", name):
+        return STAGE_RELEASE
+    if re.match(r"^RP[0-9]", name):
+        return PROD_RELEASE
+    return FEATURE
+
+
+def release_name_problem(name: str, kind: str | None = None) -> str | None:
+    """None when `name` is a valid release branch name (of `kind`, if given), else the reason."""
+    m = RELEASE_NAME_RE.match(name or "")
+    if not m:
+        return f"'{name}' is not a valid release branch name; expected {RELEASE_NAME_FORMAT}"
+    if kind is not None and branch_kind(name) != kind:
+        expected = "RS" if kind == STAGE_RELEASE else "RP"
+        return f"'{name}' must start with {expected}<DDMMYYYY>"
+    day, month, year = int(m.group(2)), int(m.group(3)), int(m.group(4))
+    try:
+        _dt.date(year, month, day)
+    except ValueError:
+        return f"'{name}' does not contain a real date (DDMMYYYY): {m.group(2)}{m.group(3)}{m.group(4)}"
+    return None
+
+
+def release_base_branch(release_branch: str) -> str | None:
+    """The branch a release is cut from: stage for RS, main for RP."""
+    kind = branch_kind(release_branch)
+    return "stage" if kind == STAGE_RELEASE else "main" if kind == PROD_RELEASE else None
+
+
 def expand_branches(repo: "GitRepo", names: Sequence[str], *, exclude: Iterable[str] = ()) -> tuple[
         list[tuple[str, str]], list[str]]:
-    """Resolve branch names and glob patterns (e.g. RS*) to (ref, sha) pairs.
+    """Resolve branch names and glob patterns (e.g. RS[0-9]*) to (ref, sha) pairs.
 
     Plain names must resolve (origin first, then local); unresolvable names are returned in the
     second list so the caller can fail closed. Patterns match remote-tracking and local branches

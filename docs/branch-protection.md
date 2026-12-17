@@ -10,7 +10,7 @@ Verify each setting is available on your GHES version.
 Client process: `feature/* -> test` (QA), `RSDDMMYYYY -> stage` (Stage release, UAT on Stage),
 `RPDDMMYYYY -> main` (Production release).
 
-| Setting | `main` | `stage` | `test` | `RS*`, `RP*` | `feature/*` |
+| Setting | `main` | `stage` | `test` | `RS[0-9]*`, `RP[0-9]*` | `feature/*` |
 |---|---|---|---|---|---|
 | Require pull request | ✅ | ✅ | ✅ | - (push restricted to release managers) | optional |
 | Required approvals | **2** | **1** | 1 | - | - |
@@ -20,13 +20,13 @@ Client process: `feature/* -> test` (QA), `RSDDMMYYYY -> stage` (Stage release, 
 | Required status checks | all (below) | release + PR checks | PR Validation | runs on push; enforced at the PR into `stage`/`main` | - (see below) |
 | Require branches up to date | ✅ | ✅ | - | - | - |
 | Block direct push | ✅ | ✅ | ✅ | everyone except `release-managers` | - |
-| Block force push | ✅ | ✅ | ✅ | ✅ (an `RS*` branch is shared once on Stage) | ✅ (shared branches) |
+| Block force push | ✅ | ✅ | ✅ | ✅ (an `RS[0-9]*` branch is shared once on Stage) | ✅ (shared branches) |
 | Block deletion | ✅ | ✅ | ✅ | ✅ | - |
 | Allowed merge methods | **merge commit** | merge commit | merge commit (squash tolerated, see below) | merge commit | any |
 | Require signed commits | recommended | recommended | - | recommended | - |
 | Include administrators / empty bypass list | ✅ | ✅ | ✅ | ✅ | - |
 
-Branch-name patterns for the rulesets: `refs/heads/RS*` and `refs/heads/RP*`. Tags named like a release
+Branch-name patterns for the rulesets: `refs/heads/RS[0-9]*` and `refs/heads/RP[0-9]*`. Tags named like a release
 branch (`RP01122026`) are allowed but must be pushed as `refs/tags/...` to avoid ambiguous refs.
 
 Why "merge commit only": squash and rebase create new SHAs, which breaks the binding between a UAT approval
@@ -83,7 +83,7 @@ JSON
 ```
 
 Repeat for `stage` (`required_approving_review_count: 1`) and `test` (1 approval, PR checks only).
-For `RS*` and `RP*` (one ruleset with both patterns) use `deletion` + `non_fast_forward` plus a push
+For `RS[0-9]*` and `RP[0-9]*` (one ruleset with both patterns) use `deletion` + `non_fast_forward` plus a push
 restriction (ruleset `update` rule with the `release-managers` team as the only bypass actor): release managers
 assemble release branches by pushing `--no-ff` merges of selected/approved SHAs, `Release Validation` runs on
 every push, and the PR into `stage`/`main` cannot merge until it passes. Add a `creation` rule with the same

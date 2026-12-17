@@ -23,8 +23,8 @@
     },
     "release_id": {
       "type": "string",
-      "pattern": "^R[SP][0-9]{8}(-[A-Z0-9]+)?$",
-      "description": "Release identifier and branch name: RSDDMMYYYY[-SUFFIX] for Stage (UAT), RPDDMMYYYY[-SUFFIX] for Production"
+      "pattern": "^R[SP][0-9]{8}(_[A-Za-z0-9][A-Za-z0-9_-]*)?$",
+      "description": "Release identifier and branch name: RSDDMMYYYY[_suffix] for Stage (UAT), RPDDMMYYYY[_suffix] for Production"
     },
     "title": {
       "type": "string",
@@ -43,8 +43,8 @@
     },
     "release_branch": {
       "type": "string",
-      "pattern": "^R[SP][0-9]{8}(-[A-Z0-9]+)?$",
-      "description": "Branch the release is assembled on; must equal release_id (RS* -> stage, RP* -> main)"
+      "pattern": "^R[SP][0-9]{8}(_[A-Za-z0-9][A-Za-z0-9_-]*)?$",
+      "description": "Branch the release is assembled on; must equal release_id (RS[0-9]* -> stage, RP[0-9]* -> main)"
     },
     "integration_branches": {
       "type": "array",
@@ -61,14 +61,14 @@
     },
     "integration_branch_patterns": {
       "type": "array",
-      "description": "Glob patterns for shared branches that come and go, e.g. the Stage release branches RS*. The release branch itself is never treated as foreign.",
+      "description": "Glob patterns for shared branches that come and go, e.g. the Stage release branches RS[0-9]*. The release branch itself is never treated as foreign.",
       "items": {
         "type": "string",
-        "pattern": "^[A-Za-z0-9._/*?-]+$"
+        "pattern": "^[A-Za-z0-9._/*?\\[\\]-]+$"
       },
       "uniqueItems": true,
       "default": [
-        "RS*"
+        "RS[0-9]*"
       ]
     },
     "uat_branches": {
@@ -76,12 +76,12 @@
       "description": "Where UAT happens (names or glob patterns). Production releases may only contain approved commits that were deployed there.",
       "items": {
         "type": "string",
-        "pattern": "^[A-Za-z0-9._/*?-]+$"
+        "pattern": "^[A-Za-z0-9._/*?\\[\\]-]+$"
       },
       "uniqueItems": true,
       "default": [
         "stage",
-        "RS*"
+        "RS[0-9]*"
       ]
     },
     "change_ticket": {
@@ -205,7 +205,7 @@
         },
         "branch": {
           "type": "string",
-          "pattern": "^(feature|bugfix|hotfix)/[A-Za-z0-9._/-]+$"
+          "pattern": "^(?!(?:main|test|stage)$)(?!R[SP][0-9])[A-Za-z0-9._/-]+$"
         },
         "commit_sha": {
           "$ref": "#/$defs/sha"
@@ -271,7 +271,7 @@
         },
         "branch": {
           "type": "string",
-          "pattern": "^(feature|bugfix|hotfix)/[A-Za-z0-9._/-]+$"
+          "pattern": "^(?!(?:main|test|stage)$)(?!R[SP][0-9])[A-Za-z0-9._/-]+$"
         },
         "commit_sha": {
           "$ref": "#/$defs/sha"

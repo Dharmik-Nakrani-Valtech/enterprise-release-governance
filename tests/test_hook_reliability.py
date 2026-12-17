@@ -146,14 +146,14 @@ def test_outdated_hook_version_is_detected(hooked):
     hooked.switch("feature/old", "main")                       # branch cut before the hooks were updated
     hooked.switch("main")
     hook = hooked.path / ".githooks" / "pre-push"
-    hook.write_text(hook.read_text().replace("release-governance-hook-version: 3", "release-governance-hook-version: 4"))
+    hook.write_text(hook.read_text().replace("release-governance-hook-version: 4", "release-governance-hook-version: 5"))
     assert check_hooks_main(["--repo", str(hooked.path), "--write-lock"]) == 0
     hooked.git("add", ".githooks"); hooked.git("commit", "-q", "-m", "hooks v4")
     hooked.git("push", "-q", "--no-verify", "origin", "main")
     hooked.switch("feature/old")
     report = run_checks(hooked.path)
     assert "HOOK_OUTDATED" in errors(report)
-    assert {"installed_version": "3", "expected_version": "4"}.items() <= \
+    assert {"installed_version": "4", "expected_version": "5"}.items() <= \
         next(h for h in report["hooks"] if h["hook"] == "pre-push").items()
 
 
@@ -165,7 +165,7 @@ def test_stale_copied_hooks_are_detected(hooked):
     report = run_checks(hooked.path)
     assert report["healthy"] and "COPY_INSTALL" in codes(report, "WARNING")
     copy = hooks / "pre-push"
-    copy.write_text(copy.read_text().replace("hook-version: 3", "hook-version: 2"))
+    copy.write_text(copy.read_text().replace("hook-version: 4", "hook-version: 2"))
     assert "HOOK_OUTDATED" in errors(run_checks(hooked.path))
 
 
@@ -201,7 +201,7 @@ def test_self_test_uses_the_python_detector_when_available(hooked, monkeypatch):
 def test_self_test_catches_a_hook_that_no_longer_blocks(hooked):
     install(hooked)
     hook = hooked.path / ".githooks" / "pre-push"
-    hook.write_text("#!/usr/bin/env bash\n# release-governance-hook-version: 3\nexit 0\n")   # looks fine, does nothing
+    hook.write_text("#!/usr/bin/env bash\n# release-governance-hook-version: 4\nexit 0\n")   # looks fine, does nothing
     report = run_checks(hooked.path, run_self_test=True)
     assert {"HOOK_MODIFIED", "SELF_TEST_FAILED"} <= errors(report)
 
@@ -245,7 +245,7 @@ def test_every_hook_execution_writes_an_audit_record(hooked):
     assert ("pre-push", "BLOCKED", 'feature/quote"name') in seen
     assert ("post-merge", "SKIPPED", "main") in seen
     blocked = next(r for r in records if r["result"] == "BLOCKED")
-    assert blocked["exit_code"] == 1 and blocked["hook_version"] == "3" and blocked["mode"] in ("python", "fallback")
+    assert blocked["exit_code"] == 1 and blocked["hook_version"] == "4" and blocked["mode"] in ("python", "fallback")
 
 
 def test_hook_still_works_when_the_audit_log_cannot_be_written(hooked):

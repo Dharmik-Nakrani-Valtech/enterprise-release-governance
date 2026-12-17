@@ -23,7 +23,7 @@ from test_governance_hardening import entry
 from validate_release import run_release_validation
 
 ROOT = Path(__file__).resolve().parent.parent
-SHARED = ["test", "stage", "RS*"]
+SHARED = ["test", "stage", "RS[0-9]*"]
 
 
 def codes(messages):
@@ -127,10 +127,10 @@ def test_scenario2_hook_missing_ci_still_detects(scenario, tmp_path):
 # --------------------------------------------------------------------------- #
 def test_scenario3_cleanup_not_started_blocks_the_release(scenario, write_data):
     repo, s = scenario
-    release_from(repo, s, f"{RELEASE_ID}-NOCLEAN", s["P3"])
-    mpath, rpath = write_data(payment_manifest(release=f"{RELEASE_ID}-NOCLEAN"), approve_payment(s, s["P3"]))
+    release_from(repo, s, f"{RELEASE_ID}_NOCLEAN", s["P3"])
+    mpath, rpath = write_data(payment_manifest(release=f"{RELEASE_ID}_NOCLEAN"), approve_payment(s, s["P3"]))
     report = run_release_validation(mpath, rpath, verify_git=True, repo_path=repo.path, base_ref="main",
-                                    release_ref=f"{RELEASE_ID}-NOCLEAN")
+                                    release_ref=f"{RELEASE_ID}_NOCLEAN")
     assert report["status"] == "BLOCKED"
     assert {"TEST_MERGE_IN_APPROVED", "CONTAMINATED_APPROVAL"} <= codes(report["errors"])
     incident = next(i for i in report["reverse_merges"] if i["commit"] == s["M_bad"])
@@ -142,10 +142,10 @@ def test_scenario3_revert_is_not_a_completed_cleanup(scenario, write_data):
     repo.switch("feature/payment")
     repo.git("revert", "--no-edit", "-m", "1", s["M_bad"])
     reverted = repo.head()
-    release_from(repo, s, f"{RELEASE_ID}-REVERTED", reverted)
-    mpath, rpath = write_data(payment_manifest(release=f"{RELEASE_ID}-REVERTED"), approve_payment(s, reverted))
+    release_from(repo, s, f"{RELEASE_ID}_REVERTED", reverted)
+    mpath, rpath = write_data(payment_manifest(release=f"{RELEASE_ID}_REVERTED"), approve_payment(s, reverted))
     report = run_release_validation(mpath, rpath, verify_git=True, repo_path=repo.path, base_ref="main",
-                                    release_ref=f"{RELEASE_ID}-REVERTED")
+                                    release_ref=f"{RELEASE_ID}_REVERTED")
     assert report["status"] == "BLOCKED"
     incident = next(i for i in report["reverse_merges"] if i["commit"] == s["M_bad"])
     assert incident["cleanup"]["status"] == REVERTED and incident["cleanup"]["reverts"] == [reverted]
@@ -158,10 +158,10 @@ def test_scenario3_deleting_the_files_by_hand_is_not_a_cleanup(scenario, write_d
     repo.git("rm", "-q", "reporting.py", "debug.cfg")
     repo.git("commit", "-q", "-m", "PAYMENT: remove files that came from test")
     tidied = repo.head()
-    release_from(repo, s, f"{RELEASE_ID}-TIDIED", tidied)
-    mpath, rpath = write_data(payment_manifest(release=f"{RELEASE_ID}-TIDIED"), approve_payment(s, tidied))
+    release_from(repo, s, f"{RELEASE_ID}_TIDIED", tidied)
+    mpath, rpath = write_data(payment_manifest(release=f"{RELEASE_ID}_TIDIED"), approve_payment(s, tidied))
     report = run_release_validation(mpath, rpath, verify_git=True, repo_path=repo.path, base_ref="main",
-                                    release_ref=f"{RELEASE_ID}-TIDIED")
+                                    release_ref=f"{RELEASE_ID}_TIDIED")
     assert report["status"] == "BLOCKED"
     assert next(i for i in report["reverse_merges"] if i["commit"] == s["M_bad"])["cleanup"]["status"] == NOT_STARTED
 
@@ -173,11 +173,11 @@ def test_scenario3_completed_cleanup_rebuild_and_re_uat_is_approved(scenario, wr
     rebuilt = repo.head()
     repo.switch("RS26112026", "main"); repo.merge(rebuilt, "Stage release: merge PAYMENT 2.4.0")
     repo.switch("stage"); repo.merge("RS26112026", "Merge branch 'RS26112026' into stage")
-    release_from(repo, s, f"{RELEASE_ID}-CLEAN", rebuilt)
-    mpath, rpath = write_data(payment_manifest(branch="feature/payment-v2", release=f"{RELEASE_ID}-CLEAN"),
+    release_from(repo, s, f"{RELEASE_ID}_CLEAN", rebuilt)
+    mpath, rpath = write_data(payment_manifest(branch="feature/payment-v2", release=f"{RELEASE_ID}_CLEAN"),
                               approve_payment(s, rebuilt, branch="feature/payment-v2"))
     report = run_release_validation(mpath, rpath, verify_git=True, repo_path=repo.path, base_ref="main",
-                                    release_ref=f"{RELEASE_ID}-CLEAN")
+                                    release_ref=f"{RELEASE_ID}_CLEAN")
     assert report["status"] == "APPROVED", report["errors"]
     assert report.get("reverse_merges", []) == [] and report["recovery"] == []
 
@@ -213,11 +213,11 @@ def test_scenario4_cleanup_conflict_is_recognised(conflicted_cleanup):
 def test_scenario4_cleanup_conflict_blocks_release_audits_and_points_to_recovery(conflicted_cleanup, write_data,
                                                                                   tmp_path):
     repo, s = conflicted_cleanup
-    release_from(repo, s, f"{RELEASE_ID}-CONFLICT", s["R_conflict"])
-    mpath, rpath = write_data(payment_manifest(release=f"{RELEASE_ID}-CONFLICT"), approve_payment(s, s["R_conflict"]))
+    release_from(repo, s, f"{RELEASE_ID}_CONFLICT", s["R_conflict"])
+    mpath, rpath = write_data(payment_manifest(release=f"{RELEASE_ID}_CONFLICT"), approve_payment(s, s["R_conflict"]))
     audit_path = tmp_path / "release.jsonl"
     report = run_release_validation(mpath, rpath, verify_git=True, repo_path=repo.path, base_ref="main",
-                                    release_ref=f"{RELEASE_ID}-CONFLICT",
+                                    release_ref=f"{RELEASE_ID}_CONFLICT",
                                     audit=AuditLogger(audit_path, required=True, source="test"))
     # Release blocked
     assert report["status"] == "BLOCKED"
@@ -241,11 +241,11 @@ def test_scenario4_recovery_after_a_cleanup_conflict_is_approved(conflicted_clea
     rebuilt = repo.head()
     repo.switch("RS27112026", "main"); repo.merge(rebuilt, "Stage release: merge PAYMENT 2.4.0")
     repo.switch("stage"); repo.merge("RS27112026", "Merge branch 'RS27112026' into stage")
-    release_from(repo, s, f"{RELEASE_ID}-RECOVERED", rebuilt)
-    mpath, rpath = write_data(payment_manifest(branch="feature/payment-v2", release=f"{RELEASE_ID}-RECOVERED"),
+    release_from(repo, s, f"{RELEASE_ID}_RECOVERED", rebuilt)
+    mpath, rpath = write_data(payment_manifest(branch="feature/payment-v2", release=f"{RELEASE_ID}_RECOVERED"),
                               approve_payment(s, rebuilt, branch="feature/payment-v2"))
     report = run_release_validation(mpath, rpath, verify_git=True, repo_path=repo.path, base_ref="main",
-                                    release_ref=f"{RELEASE_ID}-RECOVERED")
+                                    release_ref=f"{RELEASE_ID}_RECOVERED")
     assert report["status"] == "APPROVED", report["errors"]
 
 

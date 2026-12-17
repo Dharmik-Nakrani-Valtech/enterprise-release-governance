@@ -1,4 +1,4 @@
-%% Release flow - client process: QA on test, UAT on stage (RS*), Production via RP*
+%% Release flow - client process: QA on test, UAT on stage (RS[0-9]*), Production via RP[0-9]*
 flowchart TD
     A[feature/* branch from main] --> B[PR feature/* -> test]
     B --> C{pr-validation}
@@ -8,7 +8,7 @@ flowchart TD
     RS0 --> RS1["Release manager creates RSDDMMYYYY<br/>from main and merges each<br/>SELECTED commit_sha with --no-ff"]
     RS1 --> RS2{release-validation<br/>target stage · PENDING allowed<br/>FAILED / unrecorded blocked}
     RS2 -- fail --> X2[Stage release blocked + audit]
-    RS2 -- pass --> RS3[PR RS* -> stage, deploy Stage]
+    RS2 -- pass --> RS3[PR RS[0-9]* -> stage, deploy Stage]
     RS3 --> E[UAT on Stage]
     E --> F{UAT result}
     F -- PASSED --> G["UAT lead PR: append PASSED entry<br/>+ evidence"]
@@ -19,7 +19,7 @@ flowchart TD
     J --> K[Update release-manifest.yaml + registry pin]
     K --> M{release-validation<br/>commit-set proof · tested on Stage}
     M -- fail --> X3[Release blocked + audit]
-    M -- pass --> P[PR RP* -> main<br/>2 approvals + CODEOWNERS]
+    M -- pass --> P[PR RP[0-9]* -> main<br/>2 approvals + CODEOWNERS]
     P --> Q{production-gate<br/>trusted tooling from PR base}
     Q -- fail --> X4[Merge blocked + audit]
     Q -- pass --> R[Merge commit on main]

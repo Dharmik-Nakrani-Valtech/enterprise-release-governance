@@ -17,14 +17,14 @@ Checks (fail immediately on any error):
  10. Optional --approvers: every approval relied on names an allow-listed approver
      authorised for that feature (APPROVER)
  11. Optional --verify-git: commit-level proof via verify_release_contents.py; for production also
-     that every approved commit was deployed to Stage (manifest uat_branches, default stage + RS*)
+     that every approved commit was deployed to Stage (manifest uat_branches, default stage + RS[0-9]*)
  12. Optional --release-actor: manifest created_by must be the person who actually opened the release
      PR, and that person cannot be the UAT approver of any included feature (IDENTITY / SEGREGATION)
- 13. Optional --expected-target: stage (RS*) or production (RP*) (TARGET)
+ 13. Optional --expected-target: stage (RS[0-9]*) or production (RP[0-9]*) (TARGET)
 
-Stage releases (RS*, target stage) put SELECTED features on Stage for UAT: each needs a UAT record
+Stage releases (RS[0-9]*, target stage) put SELECTED features on Stage for UAT: each needs a UAT record
 that is PENDING or PASSED (FAILED/REVOKED blocks); the record's commit_sha is the commit that is
-deployed and tested. Production releases (RP*) need PASSED for that exact commit.
+deployed and tested. Production releases (RP[0-9]*) need PASSED for that exact commit.
 
 Every registry feature appears in the report's decision table as APPROVED, BLOCKED or EXCLUDED
 (with the reason), so the release owner sees exactly what enters the release and why.
@@ -290,7 +290,7 @@ def run_release_validation(manifest_path: Path, registry_path: Path, *, verify_g
             return _conclude(report, result, audit, release_id)
     if expected_target and manifest.get("target_environment") != expected_target:
         result.error(f"TARGET: this release goes to {expected_target} but the manifest targets "
-                     f"{manifest.get('target_environment')} (RS* -> stage, RP* -> production)")
+                     f"{manifest.get('target_environment')} (RS[0-9]* -> stage, RP[0-9]* -> production)")
     if expected_release_branch and expected_release_branch != manifest["release_branch"]:
         result.error(f"BRANCH: pull request head '{expected_release_branch}' != manifest release_branch "
                      f"'{manifest['release_branch']}'")
@@ -309,8 +309,10 @@ def run_release_validation(manifest_path: Path, registry_path: Path, *, verify_g
                 raise GovernanceError(f"{repo_path} is not a git repository")
             base = base_ref or repo.resolve_first(ref_candidates(manifest["base_branch"]))[0] or manifest["base_branch"]
             release = release_ref or repo.resolve_first(ref_candidates(manifest["release_branch"]))[0] or manifest["release_branch"]
-            names = [*manifest["integration_branches"], *manifest["integration_branch_patterns"]]
-            # The release branch itself is never foreign to itself (an RS release matches RS*).
+            # The base (stage for RS, main for RP) is never foreign: the release is cut from it.
+            names = [n for n in (*manifest["integration_branches"], *manifest["integration_branch_patterns"])
+                     if n != manifest["base_branch"]]
+            # The release branch itself is never foreign to itself (an RS release matches RS[0-9]*).
             own = [manifest["release_branch"]]
             integrations = integration_refs
             if integrations is None:
